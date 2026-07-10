@@ -135,7 +135,6 @@ export function ComparisonTable() {
         onReset={resetFilters}
       />
 
-      {/* 2. Generic DataTable */}
       <DataTable
         columns={columns}
         data={items}
@@ -147,6 +146,7 @@ export function ComparisonTable() {
         onPageChange={setPage}
         onPageSizeChange={setPageSize}
         emptyState={customEmptyState}
+        onRowClick={(row) => router.push(ROUTES.COMPARISONS.DETAIL(row.id))}
       />
 
       {/* 3. Soft Delete Confirmation Dialog */}

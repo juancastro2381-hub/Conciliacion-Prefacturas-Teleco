@@ -27,6 +27,7 @@ export function DataTable<TData, TValue>({
   onPageSizeChange,
   toolbar,
   emptyState,
+  onRowClick,
 }: DataTableProps<TData, TValue>) {
   const table = useReactTable({
     data,
@@ -68,10 +69,24 @@ export function DataTable<TData, TValue>({
           <TableBody>
             {table.getRowModel().rows?.length ? (
               table.getRowModel().rows.map((row) => (
-                <TableRow
+                 <TableRow
                   key={row.id}
                   data-state={row.getIsSelected() && "selected"}
-                  className="hover:bg-muted/30 focus-within:bg-muted/35"
+                  className={`hover:bg-muted/30 focus-within:bg-muted/35 transition-colors duration-150 ${
+                    onRowClick ? "cursor-pointer" : ""
+                  }`}
+                  onClick={(e) => {
+                    const target = e.target as HTMLElement;
+                    if (
+                      target.closest("button") ||
+                      target.closest("a") ||
+                      target.closest("[role='menuitem']") ||
+                      target.closest("[role='button']")
+                    ) {
+                      return;
+                    }
+                    onRowClick?.(row.original);
+                  }}
                 >
                   {row.getVisibleCells().map((cell) => (
                     <TableCell key={cell.id} className="py-3">

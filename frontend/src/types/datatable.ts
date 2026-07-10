@@ -16,6 +16,7 @@ export interface DataTableProps<TData, TValue> {
   onPageSizeChange: (size: number) => void;
   toolbar?: React.ReactNode;
   emptyState?: React.ReactNode;
+  onRowClick?: (row: TData) => void;
 }
 
 export interface DataTablePaginationProps {
