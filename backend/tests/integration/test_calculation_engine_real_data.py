@@ -10,10 +10,9 @@ from src.domain.services.excel_parser import parse_prefactura_summary, parse_pre
 from src.domain.services.calculation_engine import calculate_conciliation_for_provider
 from src.domain.services.novedades_classifier import classify_provider, classify_novedad
 
-# Resolve files directory dynamically using pathlib
+# Resolve files directory dynamically using pathlib from working directory
 from pathlib import Path
-TESTS_DIR = Path(__file__).parent.parent.resolve()
-BACKEND_DIR = TESTS_DIR.parent
+BACKEND_DIR = Path.cwd()
 ROOT_DIR = BACKEND_DIR.parent
 DOCS_DIR = ROOT_DIR / "Doc reales para referencia"
 
@@ -21,6 +20,7 @@ MARZO_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura marzo
 ABRIL_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura abril 2026.xlsx")
 ABRIL_BACKUP = str(DOCS_DIR / "BackUp JD 20260430.xlsx")
 MONTH_CURRENT = datetime.date(2026, 4, 30)
+
 
 
 
