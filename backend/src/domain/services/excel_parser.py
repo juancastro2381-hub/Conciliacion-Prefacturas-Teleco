@@ -147,10 +147,9 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
             # Criterio para detectar si la celda C es un tipo de infraestructura válido
             # Evitamos títulos como "Formato Uso...", "PRST", "No. Contrato", "Coubicación", "Fibras Ópticas", "Infraestructura", "Total"
             is_valid_infra = any(kw in infra_upper for kw in (
-                "SERVICIO DE DATOS", "SERVICIO DE VOZ", "SERVICIO MIXTO", 
-                "SERVICIO DE VIDEO", "SERVICIO DE INTERWAN", "SERVICIO DE PUERTO",
+                "DATOS", "VOZ", "MIXTO", "VIDEO", "INTERWAN", "PUERTO",
                 "UNIDADES DE RACK", "FIBRA OPTICA", "FIBRA ÓPTICA"
-            )) and not any(skip in infra_upper for skip in ("TOTAL", "INFRAESTRUCTURA", "CONTRATO", "FORMATO"))
+            )) and not any(skip in infra_upper for skip in ("TOTAL", "INFRAESTRUCTURA", "CONTRATO", "FORMATO", "PRST", "COUBICACIÓN", "COUBICACION", "FIBRAS ÓPTICAS", "FIBRAS OPTICAS", "ÁREAS", "AREAS"))
             
             if is_valid_infra:
                 try:

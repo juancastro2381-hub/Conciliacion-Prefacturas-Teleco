@@ -83,6 +83,53 @@ def map_infrastructure_type(provider: ProviderEnum, backup_desc: str) -> str:
     return backup_desc
 
 
+def get_defined_services_for_provider(provider: ProviderEnum) -> list[str]:
+    """Retorna la lista completa de servicios (catálogo) definidos para cada proveedor."""
+    if provider == ProviderEnum.CLARO_FIJO:
+        return [
+            "SERVICIO DE DATOS",
+            "SERVICIO DE VOZ",
+            "SERVICIO MIXTO (VOZ - DATOS)",
+            "SERVICIO DE VIDEO",
+            "SERVICIO DE INTERWAN",
+            "SERVICIO DE PUERTO ÓPTICO",
+            "42  UNIDADES  DE RACK",
+            "FIBRA ÓPTICA TV",
+            "FIBRA ÓPTICA",
+        ]
+    elif provider == ProviderEnum.CW:
+        return [
+            "DATOS",
+            "INTERWAN",
+            "VIDEO",
+            "VOZ",
+            "MIXTO",
+            "SERVICIO DE PUERTO ÓPTICO",
+            "7 UNIDADES DE RACK",
+            "FIBRA ÓPTICA",
+        ]
+    elif provider == ProviderEnum.MOVISTAR_FIJO:
+        return [
+            "SERVICIO DE DATOS",
+            "SERVICIO DE INTERWAN",
+            "SERVICIO DE VIDEO",
+            "SERVICIO DE VOZ",
+            "SERVICIO MIXTO (VOZ - DATOS)",
+            "7 UNIDADES DE RACK",
+            "21  UNIDADES  DE RACK",
+            "42  UNIDADES  DE RACK",
+        ]
+    elif provider == ProviderEnum.UFINET:
+        return [
+            "SERVICIO DE DATOS",
+            "SERVICIO DE INTERWAN",
+            "SERVICIO DE VIDEO",
+            "SERVICIO DE VOZ",
+            "42  UNIDADES  DE RACK",
+        ]
+    return []
+
+
 def calculate_conciliation_for_provider(
     provider: ProviderEnum,
     prefactura_prev_services: list[dict],
@@ -179,19 +226,18 @@ def calculate_conciliation_for_provider(
     # 6. Realizar el cálculo por tipo de infraestructura
     results = {}
     
-    # Consolidar todos los tipos de infraestructura involucrados
+    # Consolidar todos los tipos de infraestructura involucrados, incluyendo el catálogo completo del proveedor
     all_infras = set(
         list(prev_totals.keys()) + 
         list(curr_totals.keys()) + 
         list(nov_curr_by_infra.keys()) + 
         list(nov_prev_by_infra.keys()) +
-        list(prev_cancelations_detected.keys())
+        list(prev_cancelations_detected.keys()) +
+        get_defined_services_for_provider(provider)
     )
     
     for infra in sorted(all_infras):
         c = contraprestaciones.get(infra, 0.0)
-        if c == 0.0:
-            continue
         r55 = (c / 30.0) * 0.55
 
         # --- LADO IZQUIERDO: MES ANTERIOR (Marzo) ---

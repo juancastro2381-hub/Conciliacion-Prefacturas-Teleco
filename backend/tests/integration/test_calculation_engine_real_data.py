@@ -10,16 +10,18 @@ from src.domain.services.excel_parser import parse_prefactura_summary, parse_pre
 from src.domain.services.calculation_engine import calculate_conciliation_for_provider
 from src.domain.services.novedades_classifier import classify_provider, classify_novedad
 
-# Resolve files directory dynamically
-TESTS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BACKEND_DIR = os.path.dirname(TESTS_DIR)
-ROOT_DIR = os.path.dirname(BACKEND_DIR)
-DOCS_DIR = os.path.join(ROOT_DIR, "Doc reales para referencia")
+# Resolve files directory dynamically using pathlib
+from pathlib import Path
+TESTS_DIR = Path(__file__).parent.parent.resolve()
+BACKEND_DIR = TESTS_DIR.parent
+ROOT_DIR = BACKEND_DIR.parent
+DOCS_DIR = ROOT_DIR / "Doc reales para referencia"
 
-MARZO_PREFACTURA = os.path.join(DOCS_DIR, "Claro Fijo - C&W Uso de Infraestructura marzo 2026.xlsx")
-ABRIL_PREFACTURA = os.path.join(DOCS_DIR, "Claro Fijo - C&W Uso de Infraestructura abril 2026.xlsx")
-ABRIL_BACKUP = os.path.join(DOCS_DIR, "BackUp JD 20260430.xlsx")
+MARZO_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura marzo 2026.xlsx")
+ABRIL_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura abril 2026.xlsx")
+ABRIL_BACKUP = str(DOCS_DIR / "BackUp JD 20260430.xlsx")
 MONTH_CURRENT = datetime.date(2026, 4, 30)
+
 
 
 def test_real_data_claro_fijo():
