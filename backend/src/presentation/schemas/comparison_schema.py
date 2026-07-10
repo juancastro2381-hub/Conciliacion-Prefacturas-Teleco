@@ -1,0 +1,91 @@
+"""
+Schemas de presentación — Comparaciones.
+Pydantic v2 para validación HTTP request/response.
+Aplica enums estrictos (Correcciones #3 y #4).
+"""
+from datetime import date, datetime
+from typing import Optional
+from uuid import UUID
+
+from pydantic import BaseModel, Field, model_validator
+
+from src.domain.enums.comparison_status_enum import ComparisonStatusEnum
+from src.domain.enums.provider_enum import ProviderEnum
+
+
+# ================================================================ #
+#  Request Schemas                                                   #
+# ================================================================ #
+
+class ComparisonCreate(BaseModel):
+    """Schema de entrada para crear una nueva comparación."""
+
+    name: str = Field(..., min_length=1, max_length=255, description="Nombre descriptivo de la comparación")
+    provider: ProviderEnum = Field(..., description="Proveedor: CLARO_FIJO | CW | MOVISTAR_FIJO | UFINET")
+    month_previous: date = Field(..., description="Mes anterior (fecha de inicio del período anterior)")
+    month_current: date = Field(..., description="Mes actual (fecha de inicio del período actual)")
+
+    @model_validator(mode="after")
+    def validate_months(self) -> "ComparisonCreate":
+        if self.month_previous >= self.month_current:
+            raise ValueError("month_previous debe ser anterior a month_current")
+        return self
+
+    model_config = {"json_schema_extra": {
+        "example": {
+            "name": "Comparación Junio vs Mayo 2026 - CLARO",
+            "provider": "CLARO_FIJO",
+            "month_previous": "2026-05-01",
+            "month_current": "2026-06-01",
+        }
+    }}
+
+
+# ================================================================ #
+#  Response Schemas                                                  #
+# ================================================================ #
+
+class UploadedFileResponse(BaseModel):
+    """Schema de respuesta para un archivo de comparación."""
+
+    id: UUID
+    file_type: str
+    file_name: str
+    original_file_name: Optional[str]
+    file_size: Optional[int]
+    storage_type: str
+    uploaded_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ComparisonResponse(BaseModel):
+    """Schema de respuesta para una comparación."""
+
+    id: UUID
+    name: str
+    provider: ProviderEnum
+    month_previous: date
+    month_current: date
+    status: ComparisonStatusEnum
+    version: int
+    is_deleted: bool
+    deleted_at: Optional[datetime]
+    completed_at: Optional[datetime]
+    execution_time_seconds: Optional[int]
+    created_at: datetime
+    updated_at: datetime
+    uploaded_files: list[UploadedFileResponse] = []
+    results: Optional[dict] = None
+
+    model_config = {"from_attributes": True}
+
+
+class PaginatedComparisonResponse(BaseModel):
+    """Schema de respuesta paginada para listado de comparaciones."""
+
+    items: list[ComparisonResponse]
+    total: int
+    page: int
+    size: int
+    pages: int

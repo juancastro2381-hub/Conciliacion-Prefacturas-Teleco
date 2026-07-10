@@ -1,0 +1,290 @@
+"""
+Motor de Conciliación y Cálculo Matemático de Doble Mes.
+Implementa las fórmulas RN-08 a RN-16 para validar la conciliación.
+"""
+import datetime
+import math
+from src.domain.enums.provider_enum import ProviderEnum
+from src.domain.services.excel_parser import parse_prefactura_summary, parse_backup_jd, parse_prefactura_detail, excel_date_to_date
+from src.domain.services.novedades_classifier import classify_provider, classify_novedad
+
+
+def map_infrastructure_type(provider: ProviderEnum, backup_desc: str) -> str:
+    """
+    Normaliza y mapea la descripción del servicio del Backup a los nombres
+    de infraestructura de las prefacturas.
+    """
+    desc = backup_desc.upper()
+    if provider == ProviderEnum.CLARO_FIJO:
+        if "DATOS" in desc:
+            return "SERVICIO DE DATOS"
+        if "VOZ" in desc:
+            return "SERVICIO DE VOZ"
+        if "MIXTO" in desc:
+            return "SERVICIO MIXTO (VOZ - DATOS)"
+        if "VIDEO" in desc:
+            return "SERVICIO DE VIDEO"
+        if "INTERWAN" in desc:
+            return "SERVICIO DE INTERWAN"
+        if "PUERTO" in desc:
+            return "SERVICIO DE PUERTO ÓPTICO"
+        if "RACK" in desc:
+            return "42  UNIDADES  DE RACK"
+        if "FIBRA" in desc and "TV" in desc:
+            return "FIBRA ÓPTICA TV"
+        if "FIBRA" in desc:
+            return "FIBRA ÓPTICA"
+    elif provider == ProviderEnum.CW:
+        if "DATOS" in desc:
+            return "DATOS"
+        if "INTERWAN" in desc:
+            return "INTERWAN"
+        if "VIDEO" in desc:
+            return "VIDEO"
+        if "VOZ" in desc:
+            return "VOZ"
+        if "MIXTO" in desc:
+            return "MIXTO"
+        if "PUERTO" in desc:
+            return "SERVICIO DE PUERTO ÓPTICO"
+        if "RACK" in desc:
+            return "7 UNIDADES DE RACK"
+        if "FIBRA" in desc:
+            return "FIBRA ÓPTICA"
+    elif provider == ProviderEnum.MOVISTAR_FIJO:
+        if "DATOS" in desc:
+            return "SERVICIO DE DATOS"
+        if "INTERWAN" in desc:
+            return "SERVICIO DE INTERWAN"
+        if "VIDEO" in desc:
+            return "SERVICIO DE VIDEO"
+        if "VOZ" in desc:
+            return "SERVICIO DE VOZ"
+        if "MIXTO" in desc:
+            return "SERVICIO MIXTO (VOZ - DATOS)"
+        if "RACK" in desc:
+            if "21" in desc:
+                return "21  UNIDADES  DE RACK"
+            if "42" in desc:
+                return "42  UNIDADES  DE RACK"
+            return "7 UNIDADES DE RACK"
+    elif provider == ProviderEnum.UFINET:
+        if "DATOS" in desc:
+            return "SERVICIO DE DATOS"
+        if "INTERWAN" in desc:
+            return "SERVICIO DE INTERWAN"
+        if "VIDEO" in desc:
+            return "SERVICIO DE VIDEO"
+        if "VOZ" in desc:
+            return "SERVICIO DE VOZ"
+        if "RACK" in desc:
+            return "42  UNIDADES  DE RACK"
+            
+    return backup_desc
+
+
+def calculate_conciliation_for_provider(
+    provider: ProviderEnum,
+    prefactura_prev_services: list[dict],
+    prefactura_curr_services: list[dict],
+    prefactura_prev_details: list[dict],
+    prefactura_curr_details: list[dict],
+    backup_records: list[dict],
+    month_current: datetime.date
+) -> dict:
+    """
+    Calcula el resultado de la conciliación de doble mes para un proveedor específico.
+    """
+    # 1. Obtener las contraprestaciones del mes actual
+    contraprestaciones = {}
+    prev_totals = {}
+    curr_totals = {}
+
+    for s in prefactura_prev_services:
+        infra = s["infraestructura"]
+        prev_totals[infra] = s["total_55"]
+
+    for s in prefactura_curr_services:
+        infra = s["infraestructura"]
+        contraprestaciones[infra] = s["contraprestacion"]
+        curr_totals[infra] = s["total_55"]
+
+    # Si hay servicios en la prefactura anterior que no están en la actual, tomamos su contraprestación anterior
+    for s in prefactura_prev_services:
+        infra = s["infraestructura"]
+        if infra not in contraprestaciones:
+            contraprestaciones[infra] = s["contraprestacion"]
+
+    # 2. Filtrar los registros del backup pertenecientes a este proveedor
+    provider_records = []
+    for r in backup_records:
+        rec_prov = classify_provider(r["descripcion_servicio"], r["nombre_operador"])
+        if rec_prov == provider:
+            provider_records.append(r)
+
+    # 3. Clasificar los registros del backup del mes actual (Abril)
+    nov_curr_by_infra = {}  # infra -> list of records
+    for r in provider_records:
+        tipo_nov = classify_novedad(r)
+        if tipo_nov in ("ACTIVACION", "CANCELACION"):
+            infra = map_infrastructure_type(provider, r["descripcion_servicio"])
+            if infra not in nov_curr_by_infra:
+                nov_curr_by_infra[infra] = []
+            
+            r_classified = r.copy()
+            r_classified["tipo_novedad"] = tipo_nov
+            nov_curr_by_infra[infra].append(r_classified)
+
+    # 4. Clasificar los registros del mes anterior (Marzo) - ACTIVACIONES
+    # Buscamos en el backup registros que comenzaron en el mes anterior (Col N) y que siguen activos
+    nov_prev_by_infra = {}
+    for r in provider_records:
+        init_serv: datetime.date = r.get("fecha_inicio_servicio")
+        novedad_tecn = r["novedad"]
+        days = r["dias_facturacion"]
+
+        if init_serv:
+            # Si comenzó el mes anterior y en este mes factura completo (30 días)
+            is_prev_month = (init_serv.year == month_current.year and init_serv.month == month_current.month - 1)
+            if month_current.month == 1:
+                is_prev_month = (init_serv.year == month_current.year - 1 and init_serv.month == 12)
+
+            is_activation_novedad = any(n in novedad_tecn for n in ("Vigente", "VIGENTE"))
+            
+            if is_prev_month and days == 30 and is_activation_novedad:
+                infra = map_infrastructure_type(provider, r["descripcion_servicio"])
+                if infra not in nov_prev_by_infra:
+                    nov_prev_by_infra[infra] = []
+                
+                r_classified = r.copy()
+                r_classified["tipo_novedad"] = "ACTIVACION"
+                # Guardar el día de la fecha de inicio de servicio para multiplicar en el prorrateo de mes anterior
+                r_classified["dia_inicio_prev"] = init_serv.day
+                nov_prev_by_infra[infra].append(r_classified)
+
+    # 5. Detección de CANCELACIONES del mes anterior (Marzo)
+    # Marquillas presentes en prefactura anterior pero NO en la actual
+    curr_marquillas = {d["marquilla"] for d in prefactura_curr_details}
+    
+    # Agrupar cancelaciones previas detectadas por infraestructura
+    prev_cancelations_detected = {}
+    for d in prefactura_prev_details:
+        d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
+        if d_prov == provider and d["marquilla"] not in curr_marquillas:
+            infra = map_infrastructure_type(provider, d["descripcion_servicio"])
+            if infra not in prev_cancelations_detected:
+                prev_cancelations_detected[infra] = []
+            prev_cancelations_detected[infra].append(d)
+
+    # 6. Realizar el cálculo por tipo de infraestructura
+    results = {}
+    
+    # Consolidar todos los tipos de infraestructura involucrados
+    all_infras = set(
+        list(prev_totals.keys()) + 
+        list(curr_totals.keys()) + 
+        list(nov_curr_by_infra.keys()) + 
+        list(nov_prev_by_infra.keys()) +
+        list(prev_cancelations_detected.keys())
+    )
+    
+    for infra in sorted(all_infras):
+        c = contraprestaciones.get(infra, 0.0)
+        if c == 0.0:
+            continue
+        r55 = (c / 30.0) * 0.55
+
+        # --- LADO IZQUIERDO: MES ANTERIOR (Marzo) ---
+        prev_novs = nov_prev_by_infra.get(infra, [])
+        i_activaciones = []
+        i_cancelaciones = []
+        
+        # Activaciones Marzo
+        for rn in prev_novs:
+            day = rn.get("dia_inicio_prev", 1)
+            val_calc = r55 * 1 * day
+            i_activaciones.append({
+                "marquilla": rn["marquilla"],
+                "dia": day,
+                "valor": round(val_calc, 2)
+            })
+
+        # Cancelaciones Marzo (detectadas por diferencias de detalle)
+        cancelations_prev_list = prev_cancelations_detected.get(infra, [])
+        for cd in cancelations_prev_list:
+            # Reconstruir el día a partir del valor facturado prorrateado en Marzo
+            val_prev_55 = cd["total_55"]
+            if r55 > 0:
+                day = int(round(val_prev_55 / r55))
+            else:
+                day = 0
+            val_calc = r55 * 1 * day
+            i_cancelaciones.append({
+                "marquilla": cd["marquilla"],
+                "dia": day,
+                "valor": round(val_calc, 2)
+            })
+
+        # --- LADO DERECHO: MES ACTUAL (Abril) ---
+        curr_novs = nov_curr_by_infra.get(infra, [])
+        r_activaciones = []
+        r_cancelaciones = []
+
+        # Activaciones Abril
+        for rn in curr_novs:
+            if rn["tipo_novedad"] == "ACTIVACION":
+                days = rn["dias_facturacion"]
+                val_calc = r55 * 1 * days
+                r_activaciones.append({
+                    "marquilla": rn["marquilla"],
+                    "dias": days,
+                    "valor": round(val_calc, 2)
+                })
+            elif rn["tipo_novedad"] == "CANCELACION":
+                # Cancelaciones Abril: multiplican por los días sin facturar en Abril
+                days_sin_facturar = 30 - rn["dias_facturacion"]
+                val_calc = r55 * 1 * days_sin_facturar
+                r_cancelaciones.append({
+                    "marquilla": rn["marquilla"],
+                    "dias_sin_facturar": days_sin_facturar,
+                    "valor": round(val_calc, 2)
+                })
+
+        # Sumar los subtotales
+        sum_i_act = sum(item["valor"] for item in i_activaciones)
+        sum_i_canc = sum(item["valor"] for item in i_cancelaciones)
+        i_neto = sum_i_act - sum_i_canc
+
+        sum_r_act = sum(item["valor"] for item in r_activaciones)
+        sum_r_canc = sum(item["valor"] for item in r_cancelaciones)
+        r_neto = sum_r_act - sum_r_canc
+
+        resultado_final = r_neto + i_neto
+
+        # Totales reales de las prefacturas
+        v_prev = prev_totals.get(infra, 0.0)
+        v_curr = curr_totals.get(infra, 0.0)
+        diferencia = v_curr - v_prev
+
+        # Si hay diferencias de centavos por redondeo de Excel
+        is_pass = abs(diferencia - resultado_final) <= 0.05
+
+        results[infra] = {
+            "contraprestacion": c,
+            "r55": r55,
+            "marzo": {
+                "activaciones": i_activaciones,
+                "cancelaciones": i_cancelaciones,
+                "neto": round(i_neto, 2)
+            },
+            "abril": {
+                "activaciones": r_activaciones,
+                "cancelaciones": r_cancelaciones,
+                "neto": round(r_neto, 2)
+            },
+            "resultado_final": round(resultado_final, 2),
+            "diferencia": round(diferencia, 2),
+            "status": "PASS" if is_pass else "FAIL"
+        }
+
+    return results

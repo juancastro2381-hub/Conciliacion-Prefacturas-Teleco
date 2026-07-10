@@ -1,0 +1,34 @@
+# ============================================================
+# docker-compose.dev.yml — Desarrollo Local
+# Monta volúmenes del código fuente para hot-reload.
+# Uso: docker-compose -f docker-compose.yml -f docker-compose.dev.yml up
+# ============================================================
+
+version: "3.9"
+
+services:
+  postgres:
+    ports:
+      - "5432:5432"
+
+  backend:
+    build:
+      target: builder   # Usa la stage de desarrollo (con todas las deps)
+    volumes:
+      - ./backend:/app
+      - /app/__pycache__
+    environment:
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@postgres:5432/teleco_db
+      ENVIRONMENT: development
+      DEBUG: "true"
+      LOG_LEVEL: DEBUG
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload --log-level debug
+
+  frontend:
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    command: npm run dev

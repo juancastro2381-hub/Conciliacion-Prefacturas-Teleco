@@ -1,0 +1,90 @@
+# ============================================================
+# docker-compose.yml — Comparación Prefacturas Teleco
+# Servicios: frontend (3000) | backend (8000) | postgres (5432)
+# ============================================================
+
+version: "3.9"
+
+services:
+  # -------------------------------------------------------- #
+  #  PostgreSQL 16                                            #
+  # -------------------------------------------------------- #
+  postgres:
+    image: postgres:16-alpine
+    container_name: teleco_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-teleco_db}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - teleco_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-teleco_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  # -------------------------------------------------------- #
+  #  Backend — FastAPI                                        #
+  # -------------------------------------------------------- #
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: teleco_backend
+    restart: unless-stopped
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-teleco_db}
+      ALLOWED_ORIGINS: '["http://localhost:3000", "http://frontend:3000"]'
+      ENVIRONMENT: production
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    networks:
+      - teleco_net
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  # -------------------------------------------------------- #
+  #  Frontend — Next.js 15                                    #
+  # -------------------------------------------------------- #
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: teleco_frontend
+    restart: unless-stopped
+    env_file:
+      - ./frontend/.env
+    environment:
+      NEXT_PUBLIC_API_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    networks:
+      - teleco_net
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  teleco_net:
+    driver: bridge

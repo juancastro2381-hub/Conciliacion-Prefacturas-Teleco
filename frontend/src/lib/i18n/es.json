@@ -1,0 +1,55 @@
+{
+  "comparisons": {
+    "title": "Histórico Comparaciones",
+    "subtitle": "Listado de todas las comparaciones de prefacturas realizadas.",
+    "new": "Nueva Comparación",
+    "new_subtitle": "Configurar y crear una nueva comparación de prefacturas",
+    "delete_success": "La comparación ha sido eliminada.",
+    "create_success": "Comparación creada exitosamente.",
+    "confirm_delete_title": "¿Está seguro de eliminar esta comparación?",
+    "confirm_delete_desc": "Esta acción marcará el registro como eliminado. No se perderán los archivos asociados pero no aparecerá en el histórico.",
+    "search_placeholder": "Buscar por nombre...",
+    "provider": "Proveedor",
+    "status": "Estado",
+    "all_providers": "Todos los proveedores",
+    "all_statuses": "Todos los estados",
+    "table": {
+      "name": "Nombre",
+      "provider": "Proveedor",
+      "month_previous": "Mes Anterior",
+      "month_current": "Mes Actual",
+      "status": "Estado",
+      "created_at": "Fecha de Creación",
+      "actions": "Acciones"
+    },
+    "actions": {
+      "view": "Ver detalle",
+      "edit": "Editar",
+      "duplicate": "Duplicar",
+      "delete": "Eliminar"
+    },
+    "empty": {
+      "title": "No hay comparaciones",
+      "description": "Crea una nueva comparación para comenzar a analizar prefacturas."
+    },
+    "form": {
+      "name_label": "Nombre de la Comparación",
+      "name_placeholder": "Ej: Comparación Claro Julio 2024",
+      "provider_label": "Proveedor",
+      "provider_placeholder": "Seleccionar proveedor...",
+      "month_previous_label": "Mes Anterior",
+      "month_current_label": "Mes Actual",
+      "year_placeholder": "Año",
+      "month_placeholder": "Mes",
+      "submit": "Crear Comparación",
+      "submitting": "Creando...",
+      "cancel": "Cancelar"
+    }
+  },
+  "common": {
+    "retry": "Reintentar",
+    "loading": "Cargando...",
+    "error_title": "Ocurrió un error",
+    "error_desc": "No se pudo completar la operación."
+  }
+}
