@@ -11,6 +11,53 @@ import re
 NS = {'ns': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
 
+def normalize_name(name: str) -> str:
+    """Normaliza un nombre/texto: mayúsculas, espacios simples y sin tildes."""
+    if not name:
+        return ""
+    n = str(name).upper()
+    n = re.sub(r'\s+', ' ', n).strip()
+    n = n.replace('Á', 'A').replace('É', 'E').replace('Í', 'I').replace('Ó', 'O').replace('Ú', 'U')
+    n = n.replace('Ñ', 'N')
+    return n
+
+
+def map_columns_by_headers(header_row: dict[str, str], mapping_rules: dict[str, list[str]]) -> dict[str, str]:
+    """Asocia las claves de las reglas a las letras de columna de Excel según los encabezados."""
+    result = {}
+    # 1. Intentar coincidencia exacta prioritizando el orden de las keywords en la regla
+    for prop, keywords in mapping_rules.items():
+        found = False
+        for kw in keywords:
+            kw_clean = normalize_name(kw)
+            for col_letter, cell_value in header_row.items():
+                cell_clean = normalize_name(cell_value)
+                if cell_clean == kw_clean:
+                    result[prop] = col_letter
+                    found = True
+                    break
+            if found:
+                break
+                
+    # 2. Si alguna propiedad no se mapeó, intentar coincidencia parcial prioritizando las keywords
+    for prop, keywords in mapping_rules.items():
+        if prop in result:
+            continue
+        found = False
+        for kw in keywords:
+            kw_clean = normalize_name(kw)
+            for col_letter, cell_value in header_row.items():
+                cell_clean = normalize_name(cell_value)
+                if kw_clean in cell_clean:
+                    result[prop] = col_letter
+                    found = True
+                    break
+            if found:
+                break
+    return result
+
+
+
 def get_shared_strings(xlsx: zipfile.ZipFile) -> list[str]:
     """Extrae las cadenas compartidas de un archivo de Excel."""
     strings = []
@@ -120,6 +167,14 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
     if not os.path.exists(file_path):
         return services
 
+    # Reglas para identificar las columnas por nombre
+    summary_rules = {
+        "infraestructura": ["infraestructura"],
+        "cantidad": ["cantidad"],
+        "contraprestacion": ["contraprestación", "contraprestacion", "contraprestacin"],
+        "total_55": ["55%"]
+    }
+
     with zipfile.ZipFile(file_path) as xlsx:
         ss = get_shared_strings(xlsx)
         sheets = get_sheet_names(xlsx)
@@ -132,41 +187,68 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
                 break
         
         rows = get_sheet_rows(xlsx, summary_sheet_idx, ss)
-        
-        # Scannear filas buscando registros de infraestructura
-        # La cabecera suele estar en fila 14 (o similar) y tener columnas:
-        # C: Infraestructura, F: Cantidad, H: Contraprestación, M: Total al 55%
-        for r_num, col_data in rows.items():
-            infra = col_data.get('C', '').strip()
+        current_mapping = {}
+
+        for r_num in sorted(rows.keys()):
+            col_data = rows[r_num]
+            
+            # Detectar fila de cabecera si contiene infraestructura y cantidad
+            has_infra = any("INFRAESTRUCTURA" in normalize_name(val) for val in col_data.values())
+            has_cant = any("CANTIDAD" in normalize_name(val) for val in col_data.values())
+            if has_infra and has_cant:
+                current_mapping = map_columns_by_headers(col_data, summary_rules)
+                continue
+                
+            # Si no hay mapeo aún, aplicar mapeo por defecto
+            if not current_mapping or "infraestructura" not in current_mapping:
+                current_mapping = {
+                    "infraestructura": "C",
+                    "cantidad": "F",
+                    "contraprestacion": "H",
+                    "total_55": "M"
+                }
+
+            infra_col = current_mapping.get("infraestructura")
+            infra = col_data.get(infra_col, '').strip() if infra_col else ""
             if not infra:
                 continue
             
-            # Limpiar el nombre para buscar coincidencias
-            infra_upper = infra.upper()
+            # Limpiar y normalizar el nombre para coincidir
+            infra_upper = normalize_name(infra)
             
-            # Criterio para detectar si la celda C es un tipo de infraestructura válido
-            # Evitamos títulos como "Formato Uso...", "PRST", "No. Contrato", "Coubicación", "Fibras Ópticas", "Infraestructura", "Total"
+            # Descartar filas de totales o separadores
+            is_separator = any(skip in infra_upper for skip in (
+                "TOTAL", "CONTRATO", "FORMATO", "PRST", "COUBICACION",
+                "FIBRAS OPTICAS", "AREAS"
+            ))
+            if is_separator:
+                continue
+            
+            # Detectar si es un tipo de infraestructura válido
             is_valid_infra = any(kw in infra_upper for kw in (
                 "DATOS", "VOZ", "MIXTO", "VIDEO", "INTERWAN", "PUERTO",
-                "UNIDADES DE RACK", "FIBRA OPTICA", "FIBRA ÓPTICA"
-            )) and not any(skip in infra_upper for skip in ("TOTAL", "INFRAESTRUCTURA", "CONTRATO", "FORMATO", "PRST", "COUBICACIÓN", "COUBICACION", "FIBRAS ÓPTICAS", "FIBRAS OPTICAS", "ÁREAS", "AREAS"))
+                "UNIDADES DE RACK", "FIBRA OPTICA"
+            ))
             
             if is_valid_infra:
+                qty_col = current_mapping.get("cantidad")
+                contra_col = current_mapping.get("contraprestacion")
+                total_55_col = current_mapping.get("total_55")
+                
                 try:
-                    qty = int(float(col_data.get('F', '0')))
+                    qty = int(float(col_data.get(qty_col, '0'))) if qty_col else 0
                 except ValueError:
                     qty = 0
                 try:
-                    contra = float(col_data.get('H', '0'))
+                    contra = float(col_data.get(contra_col, '0')) if contra_col else 0.0
                 except ValueError:
                     contra = 0.0
                 try:
-                    total_55 = float(col_data.get('M', '0'))
+                    total_55 = float(col_data.get(total_55_col, '0')) if total_55_col else 0.0
                 except ValueError:
                     total_55 = 0.0
                 
-                # Normalizar nombre del tipo de infraestructura
-                infra_norm = re.sub(r'\s+', ' ', infra).strip()
+                infra_norm = normalize_name(infra)
                 services.append({
                     "infraestructura": infra_norm,
                     "cantidad": qty,
@@ -184,6 +266,18 @@ def parse_backup_jd(file_path: str) -> list[dict]:
     records = []
     if not os.path.exists(file_path):
         return records
+
+    backup_rules = {
+        "nombre_operador": ["nombre operador", "operador"],
+        "descripcion_servicio": ["descripción servicio", "descripcion servicio", "servicio"],
+        "fecha_inicio_servicio": ["fecha inicio servicio", "inicio servicio"],
+        "fecha_inicio_facturacion": ["fecha inicio facturación", "fecha inicio facturacion", "inicio facturación", "inicio facturacion"],
+        "fecha_final_facturacion": ["fecha final facturación", "fecha final facturacion", "final facturación", "final facturacion", "fin facturación", "fin facturacion"],
+        "novedad": ["descripción novedades tecn.", "novedades tecn", "novedades", "novedad"],
+        "dias_facturacion": ["días facturación", "dias facturacion", "dias facturados", "días facturados"],
+        "valor_total_servicio": ["valor total servicio", "valor total", "valor servicio"],
+        "marquilla": ["marquilla"]
+    }
 
     with zipfile.ZipFile(file_path) as xlsx:
         ss = get_shared_strings(xlsx)
@@ -207,56 +301,68 @@ def parse_backup_jd(file_path: str) -> list[dict]:
             return records
             
         header_row = rows.get(1, {})
-        col_to_name = {col: name.strip() for col, name in header_row.items() if name}
+        current_mapping = map_columns_by_headers(header_row, backup_rules)
         
-        # Mapear nombres de columnas a letras
-        name_to_col = {name: col for col, name in col_to_name.items()}
-        
-        # Columnas críticas necesarias
-        desc_col = name_to_col.get('Descripción Servicio') or 'M'
-        init_serv_col = name_to_col.get('Fecha Inicio Servicio') or 'N'
-        init_col = name_to_col.get('Fecha Inicio Facturación') or 'O'
-        end_col = name_to_col.get('Fecha Final Facturación') or 'P'
-        nov_col = name_to_col.get('Descripción Novedades Tecn.') or 'S'
-        days_col = name_to_col.get('Días facturación') or 'T'
-        val_col = name_to_col.get('Valor Total Servicio') or 'Y'
-        op_col = name_to_col.get('Nombre Operador') or 'D'
+        # Fallback to default positions if critical headers are missing
+        if "marquilla" not in current_mapping:
+            current_mapping = {
+                "nombre_operador": "D",
+                "descripcion_servicio": "M",
+                "fecha_inicio_servicio": "N",
+                "fecha_inicio_facturacion": "O",
+                "fecha_final_facturacion": "P",
+                "novedad": "S",
+                "dias_facturacion": "T",
+                "valor_total_servicio": "Y",
+                "marquilla": "AP"
+            }
+
+        op_col = current_mapping.get("nombre_operador")
+        desc_col = current_mapping.get("descripcion_servicio")
+        init_serv_col = current_mapping.get("fecha_inicio_servicio")
+        init_col = current_mapping.get("fecha_inicio_facturacion")
+        end_col = current_mapping.get("fecha_final_facturacion")
+        nov_col = current_mapping.get("novedad")
+        days_col = current_mapping.get("dias_facturacion")
+        val_col = current_mapping.get("valor_total_servicio")
+        marq_col = current_mapping.get("marquilla")
 
         for r_num, row_data in rows.items():
             if r_num == 1:
                 continue  # cabecera
             
-            desc_val = row_data.get(desc_col, "").strip()
+            desc_val = row_data.get(desc_col, "").strip() if desc_col else ""
             if not desc_val:
                 continue
                 
             # Extraer y normalizar
-            init_serv = excel_date_to_date(row_data.get(init_serv_col, ""))
-            init_date = excel_date_to_date(row_data.get(init_col, ""))
-            end_date = excel_date_to_date(row_data.get(end_col, ""))
-            novedad = row_data.get(nov_col, "").strip()
+            init_serv = excel_date_to_date(row_data.get(init_serv_col, "")) if init_serv_col else None
+            init_date = excel_date_to_date(row_data.get(init_col, "")) if init_col else None
+            end_date = excel_date_to_date(row_data.get(end_col, "")) if end_col else None
+            novedad = row_data.get(nov_col, "").strip() if nov_col else ""
+            marquilla = row_data.get(marq_col, "").strip() if marq_col else ""
             
             try:
-                days = int(float(row_data.get(days_col, '0')))
+                days = int(float(row_data.get(days_col, '0'))) if days_col else 0
             except ValueError:
                 days = 0
                 
             try:
-                val = float(row_data.get(val_col, '0'))
+                val = float(row_data.get(val_col, '0')) if val_col else 0.0
             except ValueError:
                 val = 0.0
                 
             records.append({
                 "row_num": r_num,
-                "nombre_operador": row_data.get(op_col, "").strip(),
-                "descripcion_servicio": desc_val,
+                "nombre_operador": normalize_name(row_data.get(op_col, '')) if op_col else "",
+                "descripcion_servicio": normalize_name(desc_val),
                 "fecha_inicio_servicio": init_serv,
                 "fecha_inicio_facturacion": init_date,
                 "fecha_final_facturacion": end_date,
                 "novedad": novedad,
                 "dias_facturacion": days,
                 "valor_total_servicio": val,
-                "marquilla": row_data.get('AP', '').strip() # col AP según el mapa verificado
+                "marquilla": marquilla
             })
             
     return records
@@ -270,6 +376,14 @@ def parse_prefactura_detail(file_path: str) -> list[dict]:
     details = []
     if not os.path.exists(file_path):
         return details
+
+    detail_rules = {
+        "nombre_operador": ["nombre operador", "operador"],
+        "tenedor": ["tenedor", "nombre tenedor"],
+        "descripcion_servicio": ["descripción servicio", "descripcion servicio", "servicio"],
+        "marquilla": ["marquilla"],
+        "total_55": ["55%"]
+    }
 
     with zipfile.ZipFile(file_path) as xlsx:
         ss = get_shared_strings(xlsx)
@@ -289,25 +403,43 @@ def parse_prefactura_detail(file_path: str) -> list[dict]:
         if not rows:
             return details
 
-        # Cabecera en fila 1:
-        # A: Nombre Operador, B: Tenedor, C: Descripción Servicio, D: Marquilla, F: Valor al 55%
+        # Find header row (usually row 1)
+        header_row = rows.get(1, {})
+        current_mapping = map_columns_by_headers(header_row, detail_rules)
+        
+        # Fallback if header row didn't match
+        if "marquilla" not in current_mapping:
+            current_mapping = {
+                "nombre_operador": "A",
+                "tenedor": "B",
+                "descripcion_servicio": "C",
+                "marquilla": "D",
+                "total_55": "F"
+            }
+
+        op_col = current_mapping.get("nombre_operador")
+        ten_col = current_mapping.get("tenedor")
+        desc_col = current_mapping.get("descripcion_servicio")
+        marq_col = current_mapping.get("marquilla")
+        total_55_col = current_mapping.get("total_55")
+
         for r_num, col_data in rows.items():
             if r_num == 1:
                 continue  # cabecera
             
-            marquilla = col_data.get('D', '').strip()
+            marquilla = col_data.get(marq_col, '').strip() if marq_col else ""
             if not marquilla:
                 continue
 
             try:
-                val_55 = float(col_data.get('F', '0'))
+                val_55 = float(col_data.get(total_55_col, '0')) if total_55_col else 0.0
             except ValueError:
                 val_55 = 0.0
 
             details.append({
-                "nombre_operador": col_data.get('A', '').strip(),
-                "tenedor": col_data.get('B', '').strip(),
-                "descripcion_servicio": col_data.get('C', '').strip(),
+                "nombre_operador": normalize_name(col_data.get(op_col, '')) if op_col else "",
+                "tenedor": normalize_name(col_data.get(ten_col, '')) if ten_col else "",
+                "descripcion_servicio": normalize_name(col_data.get(desc_col, '')) if desc_col else "",
                 "marquilla": marquilla,
                 "total_55": val_55
             })

@@ -32,6 +32,12 @@ interface PageProps {
   params: Promise<{ id: string }>;
 }
 
+const getMonthName = (dateStr?: string) => {
+  if (!dateStr) return "";
+  const date = new Date(dateStr + "T12:00:00");
+  return date.toLocaleDateString("es-ES", { month: "long" }).replace(/^\w/, (c) => c.toUpperCase());
+};
+
 export default function ComparisonDetailPage({ params }: PageProps) {
   const router = useRouter();
   const { id } = use(params);
@@ -124,10 +130,10 @@ export default function ComparisonDetailPage({ params }: PageProps) {
     }).format(val);
   };
 
-  // Métricas generales calculadas del JSON
-  const resultsKeys = Object.keys(comparison.results || {});
-  const passedCount = Object.values(comparison.results || {}).filter(
-    (r: any) => r.status === "PASS"
+  // Métricas generales calculadas del JSON (excluir la clave _trace interna)
+  const resultsKeys = Object.keys(comparison.results || {}).filter((k) => k !== "_trace");
+  const passedCount = resultsKeys.filter(
+    (k) => (comparison.results as any)[k]?.status === "PASS"
   ).length;
   const failedCount = resultsKeys.length - passedCount;
 
@@ -137,8 +143,8 @@ export default function ComparisonDetailPage({ params }: PageProps) {
         {/* Header Section */}
         <ComparisonDetailHeader
           comparison={comparison}
-          onRefresh={refetch}
-          isRefreshing={isRefetching}
+          onRefresh={handleRunReconciliation}
+          isRefreshing={calculating || isRefetching}
         />
 
         {/* Content Layout Grid */}
@@ -295,16 +301,16 @@ export default function ComparisonDetailPage({ params }: PageProps) {
                                   </div>
                                 </div>
 
-                                {/* Novedades Marzo */}
-                                <div className="space-y-2">
-                                  <p className="font-bold text-foreground">
-                                    Novedades Marzo (Mes Anterior)
-                                  </p>
-                                  {val.marzo?.activaciones.length === 0 &&
-                                  val.marzo?.cancelaciones.length === 0 ? (
-                                    <p className="text-muted-foreground italic">
-                                      No se registraron novedades en Marzo para este servicio.
-                                    </p>
+                                 {/* Novedades Marzo */}
+                                 <div className="space-y-2">
+                                   <p className="font-bold text-foreground">
+                                     Novedades {getMonthName(comparison.month_previous)} (Mes Anterior)
+                                   </p>
+                                   {val.marzo?.activaciones.length === 0 &&
+                                   val.marzo?.cancelaciones.length === 0 ? (
+                                     <p className="text-muted-foreground italic">
+                                       No se registraron novedades en {getMonthName(comparison.month_previous)} para este servicio.
+                                     </p>
                                   ) : (
                                     <div className="border border-border/40 rounded-lg overflow-hidden">
                                       <table className="w-full text-left font-mono">
@@ -347,16 +353,16 @@ export default function ComparisonDetailPage({ params }: PageProps) {
                                   )}
                                 </div>
 
-                                {/* Novedades Abril */}
-                                <div className="space-y-2">
-                                  <p className="font-bold text-foreground">
-                                    Novedades Abril (Mes Actual)
-                                  </p>
-                                  {val.abril?.activaciones.length === 0 &&
-                                  val.abril?.cancelaciones.length === 0 ? (
-                                    <p className="text-muted-foreground italic">
-                                      No se registraron novedades en Abril para este servicio.
-                                    </p>
+                                 {/* Novedades Abril */}
+                                 <div className="space-y-2">
+                                   <p className="font-bold text-foreground">
+                                     Novedades {getMonthName(comparison.month_current)} (Mes Actual)
+                                   </p>
+                                   {val.abril?.activaciones.length === 0 &&
+                                   val.abril?.cancelaciones.length === 0 ? (
+                                     <p className="text-muted-foreground italic">
+                                       No se registraron novedades en {getMonthName(comparison.month_current)} para este servicio.
+                                     </p>
                                   ) : (
                                     <div className="border border-border/40 rounded-lg overflow-hidden">
                                       <table className="w-full text-left font-mono">
