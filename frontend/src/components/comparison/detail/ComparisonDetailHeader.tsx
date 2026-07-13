@@ -1,23 +1,33 @@
+"use client";
+
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Download } from "lucide-react";
+import { ArrowLeft, RefreshCw, Download, Play, Loader2 } from "lucide-react";
 import { Comparison, ComparisonStatus } from "@/types/comparison";
-import { STATUS_STYLING } from "@/lib/constants/status";
 import { ROUTES } from "@/lib/constants/routes";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
 
 interface ComparisonDetailHeaderProps {
   comparison: Comparison;
   onRefresh?: () => void;
   isRefreshing?: boolean;
+  onRefetch?: () => void;
+  isRefetching?: boolean;
 }
 
 export function ComparisonDetailHeader({
   comparison,
   onRefresh,
   isRefreshing = false,
+  onRefetch,
+  isRefetching = false,
 }: ComparisonDetailHeaderProps) {
-  const statusStyle = STATUS_STYLING[comparison.status];
+  
+  // Validar si cuenta con todos los archivos cargados
+  const filesMap = new Map(comparison.uploaded_files?.map((f) => [f.file_type, f]) || []);
+  const hasAllFiles =
+    filesMap.has("PREFACTURA_PREV") &&
+    filesMap.has("PREFACTURA_CURR") &&
+    filesMap.has("BACKUP_JD");
 
   const handleDownloadExcel = () => {
     const backendUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
@@ -39,43 +49,60 @@ export function ComparisonDetailHeader({
         
         {/* Title & Badge */}
         <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+          <h1 className="text-xl font-black tracking-tight text-foreground sm:text-2xl leading-none">
             {comparison.name}
           </h1>
-          <Badge variant="outline" className={statusStyle.badgeClass}>
-            {statusStyle.label}
-          </Badge>
+          <EnterpriseBadge status={comparison.status} />
         </div>
         
-        <p className="text-sm text-muted-foreground">
-          ID: <span className="font-mono text-xs">{comparison.id}</span>
+        <p className="text-[10px] text-muted-foreground">
+          ID de auditoría: <span className="font-mono text-foreground font-semibold">{comparison.id}</span>
         </p>
       </div>
 
       <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-        {comparison.status === ComparisonStatus.COMPLETADA && (
-          <Button
-            onClick={handleDownloadExcel}
-            className="w-full sm:w-auto gap-2 bg-emerald-600 hover:bg-emerald-700 text-white border-0 font-semibold shadow-xs"
+        {/* Botón único de Ejecutar Conciliación en el Header (cuando está listo) */}
+        {hasAllFiles && comparison.status !== ComparisonStatus.COMPLETADA && onRefresh && (
+          <button
+            onClick={onRefresh}
+            disabled={isRefreshing}
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs disabled:opacity-50 hover:scale-[1.01] active:scale-[0.99]"
           >
-            <Download className="h-4 w-4" />
-            Descargar Excel
-          </Button>
+            {isRefreshing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Play className="h-3.5 w-3.5 fill-current" />
+            )}
+            Ejecutar Conciliación
+          </button>
         )}
 
-        {onRefresh && (
-          <Button
-            variant="outline"
-            disabled={isRefreshing}
-            onClick={onRefresh}
-            className="w-full sm:w-auto gap-2"
+        {comparison.status === ComparisonStatus.COMPLETADA && (
+          <button
+            onClick={handleDownloadExcel}
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-primary hover:bg-primary/95 text-primary-foreground font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs hover:scale-[1.01] active:scale-[0.99]"
           >
-            <RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
+            <Download className="h-3.5 w-3.5" />
+            Descargar Excel
+          </button>
+        )}
+
+        {/* Botón de actualizar para polling manual o recarga de datos en cualquier estado */}
+        {onRefetch && (
+          <button
+            disabled={isRefetching}
+            onClick={onRefetch}
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3 py-2 border border-border hover:bg-muted text-foreground font-bold rounded-lg text-body-sm transition-colors disabled:opacity-50"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", isRefetching ? "animate-spin" : "")} />
             Actualizar
-          </Button>
+          </button>
         )}
       </div>
     </div>
   );
 }
 
+function cn(...classes: any[]) {
+  return classes.filter(Boolean).join(" ");
+}

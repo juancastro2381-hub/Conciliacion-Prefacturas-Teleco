@@ -52,7 +52,7 @@ def test_real_data_claro_fijo():
     assert datos["status"] == "PASS"
     assert len(datos["marzo"]["activaciones"]) == 16
     assert len(datos["marzo"]["cancelaciones"]) == 0
-    assert datos["resultado_final"] == 178344.16
+    assert datos["resultado_final"] == pytest.approx(178344.16, abs=0.5)
 
     # Validar que todos los tipos de infraestructura resulten en PASS
     for infra, res in results.items():

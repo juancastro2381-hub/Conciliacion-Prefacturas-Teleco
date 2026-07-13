@@ -318,3 +318,55 @@ async def export_comparison(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error durante la generación de la exportación: {str(e)}"
         )
+
+# ------------------------------------------------------------------ #
+#  GET /comparisons/{id}/files/{file_type} — Descargar archivo cargado#
+# ------------------------------------------------------------------ #
+from fastapi.responses import FileResponse
+
+@comparisons_router.get(
+    "/{comparison_id}/files/{file_type}",
+    summary="Descargar archivo cargado de comparación",
+    description="Descarga el archivo Excel de entrada cargado en el proceso.",
+)
+async def download_comparison_file(
+    comparison_id: UUID,
+    file_type: str,
+) -> FileResponse:
+    # Validar tipo de archivo
+    valid_types = ["PREFACTURA_PREV", "PREFACTURA_CURR", "BACKUP_JD"]
+    if file_type not in valid_types:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Tipo de archivo '{file_type}' no válido."
+        )
+
+    upload_dir = os.path.join("uploaded_files", str(comparison_id))
+    if not os.path.exists(upload_dir):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Directorio de archivos no encontrado para esta comparación."
+        )
+
+    # Buscar el archivo en disco que comience por el tipo de archivo
+    prefix = f"{file_type}_"
+    target_file = None
+    original_name = None
+    for f in os.listdir(upload_dir):
+        if f.startswith(prefix):
+            target_file = os.path.join(upload_dir, f)
+            original_name = f[len(prefix):]
+            break
+
+    if not target_file or not os.path.exists(target_file):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Archivo de tipo '{file_type}' no encontrado."
+        )
+
+    return FileResponse(
+        path=target_file,
+        filename=original_name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+

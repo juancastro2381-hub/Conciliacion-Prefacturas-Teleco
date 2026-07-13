@@ -22,6 +22,7 @@ from src.infrastructure.database.models import (  # noqa: F401
     ComparisonLogModel,
     InfrastructureModel,
     UploadedFileModel,
+    AnnualTariffConfigModel,
 )
 from src.infrastructure.config.settings import settings
 

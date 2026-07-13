@@ -12,6 +12,7 @@ from src.application.use_cases.comparisons.list_comparisons import ListCompariso
 from src.application.use_cases.comparisons.create_inventory_snapshot import CreateInventorySnapshotUseCase
 from src.infrastructure.database.session import get_async_session
 from src.infrastructure.repositories.comparison_repository_impl import ComparisonRepositoryImpl
+from src.infrastructure.repositories.annual_tariff_config_repository_impl import AnnualTariffConfigRepositoryImpl
 
 
 # ------------------------------------------------------------------ #
@@ -23,6 +24,13 @@ async def get_comparison_repository(
 ) -> ComparisonRepositoryImpl:
     """Provee una instancia del repositorio de comparaciones."""
     return ComparisonRepositoryImpl(session)
+
+
+async def get_annual_tariff_config_repository(
+    session: AsyncSession = Depends(get_async_session),
+) -> AnnualTariffConfigRepositoryImpl:
+    """Provee una instancia del repositorio de configuraciones de tarifas anuales."""
+    return AnnualTariffConfigRepositoryImpl(session)
 
 
 # ------------------------------------------------------------------ #

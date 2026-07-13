@@ -1,11 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { FileSpreadsheet, UploadCloud, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
+import React, { useState } from "react";
+import { 
+  FileSpreadsheet, 
+  UploadCloud, 
+  RefreshCw, 
+  Download, 
+  Loader2 
+} from "lucide-react";
 import { Comparison, ComparisonStatus } from "@/types/comparison";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ComparisonService } from "@/lib/services/comparison.service";
 import { notify } from "@/lib/services/notify";
+import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
+import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
+import { formatSize } from "@/lib/formatters";
 
 interface ComparisonDetailFilesProps {
   comparison: Comparison;
@@ -18,7 +26,7 @@ export function ComparisonDetailFiles({
 }: ComparisonDetailFilesProps) {
   const [uploadingType, setUploadingType] = useState<string | null>(null);
 
-  // Mapear archivos cargados
+  // Mapear archivos reales cargados
   const filesMap = new Map(
     comparison.uploaded_files?.map((f) => [f.file_type, f]) || []
   );
@@ -63,17 +71,13 @@ export function ComparisonDetailFiles({
       notify.error(err.detail || "Falla al subir el archivo.");
     } finally {
       setUploadingType(null);
-      // Reset input value to allow uploading the same file again
       event.target.value = "";
     }
   };
 
-  const formatSize = (bytes?: number | null) => {
-    if (!bytes) return "Tamaño desconocido";
-    const kb = bytes / 1024;
-    if (kb < 1024) return `${kb.toFixed(1)} KB`;
-    const mb = kb / 1024;
-    return `${mb.toFixed(1)} MB`;
+  const handleDownloadFile = (fileType: string) => {
+    const backendUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+    window.location.href = `${backendUrl}/api/v1/comparisons/${comparison.id}/files/${fileType}`;
   };
 
   const isLocked =
@@ -81,86 +85,97 @@ export function ComparisonDetailFiles({
     comparison.status === ComparisonStatus.COMPLETADA;
 
   return (
-    <Card className="border border-border/50 shadow-xs select-none">
-      <CardHeader className="pb-4">
-        <CardTitle className="text-base font-semibold">Archivos de Conciliación</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="space-y-3">
-          {fileConfigs.map((cfg) => {
-            const uploadedFile = filesMap.get(cfg.type);
-            const isUploading = uploadingType === cfg.type;
+    <div className="space-y-4 select-none text-body">
+      <div className="flex items-center justify-between">
+        <h3 className="text-body-sm font-bold text-foreground uppercase tracking-wider">Gestor Documental</h3>
+        <span className="text-caption text-muted-foreground font-bold">
+          {filesMap.size} de 3 cargados
+        </span>
+      </div>
 
-            return (
-              <div
-                key={cfg.type}
-                className={`p-3 border rounded-xl transition-all duration-200 ${
-                  uploadedFile
-                    ? "border-emerald-500/20 bg-emerald-500/[0.02] hover:bg-emerald-500/[0.04]"
-                    : "border-border/60 hover:border-muted-foreground/30 bg-muted/5 hover:bg-muted/10"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <div
-                      className={`p-2 rounded-lg shrink-0 ${
-                        uploadedFile
-                          ? "bg-emerald-500/10 text-emerald-600"
-                          : "bg-muted text-muted-foreground/80"
-                      }`}
-                    >
-                      <FileSpreadsheet className="h-5 w-5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                        {cfg.title}
-                      </p>
-                      {uploadedFile ? (
-                        <div className="mt-0.5">
-                          <p className="text-sm font-semibold text-foreground truncate max-w-[280px]">
-                            {uploadedFile.file_name}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground mt-0.5">
-                            Tamaño: {formatSize(uploadedFile.file_size)} |{" "}
-                            {new Date(uploadedFile.uploaded_at).toLocaleDateString()}{" "}
-                            {new Date(uploadedFile.uploaded_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </p>
-                        </div>
-                      ) : (
-                        <p className="text-xs text-muted-foreground/80 italic mt-0.5 truncate">
-                          {cfg.placeholder}
-                        </p>
-                      )}
-                    </div>
+      <div className="space-y-3">
+        {fileConfigs.map((cfg) => {
+          const uploadedFile = filesMap.get(cfg.type);
+          const isUploading = uploadingType === cfg.type;
+
+          return (
+            <EnterpriseCard 
+              key={cfg.type}
+              className={uploadedFile ? "border-emerald-500/10 bg-emerald-500/[0.01]" : "border-border/60"}
+            >
+              <div className="flex flex-col gap-3">
+                {/* Header card file info */}
+                <div className="flex items-start gap-3">
+                  <div className={`p-2 rounded-lg shrink-0 ${uploadedFile ? "bg-emerald-500/10 text-emerald-600" : "bg-muted text-muted-foreground"}`}>
+                    <FileSpreadsheet className="h-5 w-5" />
                   </div>
-
-                  <div className="shrink-0">
-                    {isUploading ? (
-                      <div className="p-2">
-                        <Loader2 className="h-4 w-4 text-primary animate-spin" />
-                      </div>
-                    ) : uploadedFile ? (
-                      <div className="flex items-center gap-1.5">
-                        <CheckCircle2 className="h-5 w-5 text-emerald-500 shrink-0" />
-                        {!isLocked && (
-                          <label className="cursor-pointer p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors">
-                            <RefreshCw className="h-3.5 w-3.5" />
-                            <input
-                              type="file"
-                              accept=".xlsx"
-                              className="hidden"
-                              onChange={(e) => handleFileChange(cfg.type, e)}
-                            />
-                          </label>
-                        )}
+                  
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <p className="text-caption font-bold text-muted-foreground uppercase tracking-wider">{cfg.title}</p>
+                    {uploadedFile ? (
+                      <div>
+                        <p className="text-body-sm font-bold text-foreground truncate max-w-[200px]" title={uploadedFile.file_name}>
+                          {uploadedFile.file_name}
+                        </p>
+                        <p className="text-caption text-muted-foreground font-medium">
+                          {formatSize(uploadedFile.file_size)} • {new Date(uploadedFile.uploaded_at).toLocaleDateString()}
+                        </p>
                       </div>
                     ) : (
+                      <p className="text-caption text-muted-foreground/80 italic truncate">
+                        {cfg.placeholder}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Badge de estado */}
+                  <div className="shrink-0">
+                    {uploadedFile ? (
+                      <EnterpriseBadge status="PASS">Cargado</EnterpriseBadge>
+                    ) : (
+                      <EnterpriseBadge status="BORRADOR">Pendiente</EnterpriseBadge>
+                    )}
+                  </div>
+                </div>
+
+                {/* Acciones del archivo */}
+                <div className="flex items-center justify-between border-t border-border/40 pt-2.5 mt-1">
+                  <div className="flex gap-2">
+                    {uploadedFile && (
+                      <button
+                        onClick={() => handleDownloadFile(cfg.type)}
+                        className="flex items-center gap-1 text-caption font-bold text-primary hover:text-primary/85 transition-colors bg-primary/5 hover:bg-primary/10 px-2 py-1 rounded-md border border-primary/10"
+                      >
+                        <Download className="h-3 w-3" />
+                        Descargar
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {isUploading ? (
+                      <div className="flex items-center gap-1 text-caption text-muted-foreground font-semibold">
+                        <Loader2 className="h-3 w-3 animate-spin text-primary" />
+                        Cargando
+                      </div>
+                    ) : uploadedFile ? (
                       !isLocked && (
-                        <label className="cursor-pointer flex items-center justify-center p-2 rounded-lg border border-dashed border-muted-foreground/35 hover:border-primary/50 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-all">
-                          <UploadCloud className="h-4 w-4" />
+                        <label className="cursor-pointer flex items-center gap-1 text-caption font-bold text-foreground hover:text-primary transition-colors bg-muted hover:bg-muted/80 px-2.5 py-1.5 rounded-md border border-border">
+                          <RefreshCw className="h-3 w-3" />
+                          Reemplazar
+                          <input
+                            type="file"
+                            accept=".xlsx"
+                            className="hidden"
+                            onChange={(e) => handleFileChange(cfg.type, e)}
+                          />
+                        </label>
+                      )
+                    ) : (
+                      !isLocked && (
+                        <label className="cursor-pointer flex items-center gap-1.5 text-caption font-bold bg-primary hover:bg-primary/95 text-primary-foreground px-2.5 py-1.5 rounded-md shadow-2xs hover:scale-[1.01] active:scale-[0.99] transition-all">
+                          <UploadCloud className="h-3.5 w-3.5" />
+                          Subir Archivo
                           <input
                             type="file"
                             accept=".xlsx"
@@ -173,10 +188,10 @@ export function ComparisonDetailFiles({
                   </div>
                 </div>
               </div>
-            );
-          })}
-        </div>
-      </CardContent>
-    </Card>
+            </EnterpriseCard>
+          );
+        })}
+      </div>
+    </div>
   );
 }

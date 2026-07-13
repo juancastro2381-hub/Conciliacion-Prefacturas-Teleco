@@ -202,6 +202,20 @@ class CalculateComparisonUseCase:
             if isinstance(month_current_date, str):
                 month_current_date = datetime.strptime(month_current_date[:10], "%Y-%m-%d").date()
 
+            # Consultar tasa de ajuste anual configurada si es cruce de años (Enero)
+            allowed_rate = 0.0
+            if month_current_date.month == 1:
+                from src.infrastructure.database.models.annual_tariff_config_model import AnnualTariffConfigModel
+                stmt = select(AnnualTariffConfigModel).where(
+                    AnnualTariffConfigModel.provider == provider_enum.value,
+                    AnnualTariffConfigModel.year == month_current_date.year
+                )
+                res_config = await self.session.execute(stmt)
+                tariff_config = res_config.scalar_one_or_none()
+                if tariff_config:
+                    allowed_rate = tariff_config.annual_adjustment_rate
+                    logger.info(f"CalculateComparisonUseCase | Cruce de año detectado: usando allowed_rate={allowed_rate} desde AnnualTariffConfig")
+
             # 5. Ejecutar motor matemático de conciliación
             logger.info("CalculateComparisonUseCase | Running calculation engine...")
             results_dict = calculate_conciliation_for_provider(
@@ -211,7 +225,8 @@ class CalculateComparisonUseCase:
                 prefactura_prev_details=prev_details,
                 prefactura_curr_details=curr_details,
                 backup_records=backup_records,
-                month_current=month_current_date
+                month_current=month_current_date,
+                allowed_rate=allowed_rate
             )
 
             logger.info(f"CalculateComparisonUseCase | TRACE >> Motor evaluó {len(results_dict)} infraestructuras: {list(results_dict.keys())}")

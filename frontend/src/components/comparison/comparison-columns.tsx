@@ -2,11 +2,11 @@ import { ColumnDef } from "@tanstack/react-table";
 import { MoreHorizontal, Eye, Edit2, Copy, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { Comparison, Provider, ComparisonStatus } from "@/types/comparison";
-import { PROVIDER_LABELS } from "@/types/comparison";
 import { STATUS_STYLING } from "@/lib/constants/status";
 import { ROUTES } from "@/lib/constants/routes";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
+import { getProviderLabel, getMonthName } from "@/lib/formatters";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,7 +47,7 @@ export const getComparisonColumns = (
       return (
         <Link
           href={ROUTES.COMPARISONS.DETAIL(id)}
-          className="font-medium text-foreground hover:underline hover:text-primary transition-colors focus-visible:ring-1 focus-visible:ring-ring rounded"
+          className="text-body font-bold text-foreground hover:underline hover:text-primary transition-colors focus-visible:ring-1 focus-visible:ring-ring rounded"
           aria-label={`Ver detalles de comparación ${name}`}
         >
           {name}
@@ -63,8 +63,8 @@ export const getComparisonColumns = (
     cell: ({ row }) => {
       const provider = row.original.provider;
       return (
-        <span className="font-semibold text-muted-foreground">
-          {PROVIDER_LABELS[provider] ?? provider}
+        <span className="text-body font-bold text-muted-foreground">
+          {getProviderLabel(provider)}
         </span>
       );
     },
@@ -76,7 +76,7 @@ export const getComparisonColumns = (
     ),
     cell: ({ row }) => {
       const dateStr = row.original.month_previous;
-      return <span className="font-mono">{dateStr.substring(0, 7)}</span>;
+      return <span className="text-body-sm font-bold text-muted-foreground">{getMonthName(dateStr)}</span>;
     },
   },
   {
@@ -86,7 +86,7 @@ export const getComparisonColumns = (
     ),
     cell: ({ row }) => {
       const dateStr = row.original.month_current;
-      return <span className="font-mono">{dateStr.substring(0, 7)}</span>;
+      return <span className="text-body-sm font-bold text-muted-foreground">{getMonthName(dateStr)}</span>;
     },
   },
   {
@@ -96,11 +96,8 @@ export const getComparisonColumns = (
     ),
     cell: ({ row }) => {
       const status = row.original.status;
-      const styling = STATUS_STYLING[status];
       return (
-        <Badge variant="outline" className={styling.badgeClass}>
-          {styling.label}
-        </Badge>
+        <EnterpriseBadge status={status} />
       );
     },
   },
@@ -112,7 +109,7 @@ export const getComparisonColumns = (
     cell: ({ row }) => {
       const date = new Date(row.original.created_at);
       return (
-        <span className="text-muted-foreground">
+        <span className="text-body-sm text-muted-foreground font-semibold">
           {date.toLocaleDateString("es-ES", {
             year: "numeric",
             month: "short",
@@ -139,13 +136,13 @@ export const getComparisonColumns = (
           >
             <MoreHorizontal className="h-4 w-4" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-40 select-none">
+          <DropdownMenuContent align="end" className="w-40 select-none text-body-sm">
             {permissions.canView && (
               <DropdownMenuItem
                 render={
                   <Link
                     href={ROUTES.COMPARISONS.DETAIL(item.id)}
-                    className="flex items-center gap-2 cursor-pointer"
+                    className="flex items-center gap-2 cursor-pointer text-body-sm font-semibold text-foreground"
                   />
                 }
               >
@@ -154,13 +151,13 @@ export const getComparisonColumns = (
               </DropdownMenuItem>
             )}
             {permissions.canEdit && (
-              <DropdownMenuItem className="flex items-center gap-2">
+              <DropdownMenuItem className="flex items-center gap-2 text-body-sm font-semibold text-foreground">
                 <Edit2 className="h-3.5 w-3.5 text-muted-foreground/45" />
                 <span>Editar</span>
               </DropdownMenuItem>
             )}
             {permissions.canDuplicate && (
-              <DropdownMenuItem className="flex items-center gap-2">
+              <DropdownMenuItem className="flex items-center gap-2 text-body-sm font-semibold text-foreground">
                 <Copy className="h-3.5 w-3.5 text-muted-foreground/45" />
                 <span>Duplicar</span>
               </DropdownMenuItem>
@@ -170,7 +167,7 @@ export const getComparisonColumns = (
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
                   variant="destructive"
-                  className="flex items-center gap-2 cursor-pointer"
+                  className="flex items-center gap-2 cursor-pointer text-body-sm font-bold"
                   onClick={() => onDelete(item.id)}
                 >
                   <Trash2 className="h-3.5 w-3.5" />

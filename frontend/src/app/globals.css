@@ -49,82 +49,208 @@
 }
 
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
+  /* Fondo general gris-azulado claro y profesional */
+  --background: oklch(0.985 0.005 240);
+  --foreground: oklch(0.2 0.01 240);
+  
+  /* Tarjetas y superficies blancas con sombra sutil */
   --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
+  --card-foreground: oklch(0.2 0.01 240);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
+  --popover-foreground: oklch(0.2 0.01 240);
+  
+  /* Azul Enterprise (Microsoft Fabric / Azure Portal) */
+  --primary: oklch(0.48 0.16 250);
+  --primary-foreground: oklch(0.99 0 0);
+  
+  --secondary: oklch(0.95 0.005 240);
+  --secondary-foreground: oklch(0.2 0.01 240);
+  
+  --muted: oklch(0.96 0.005 240);
+  --muted-foreground: oklch(0.5 0.01 240);
+  
+  --accent: oklch(0.95 0.008 240);
+  --accent-foreground: oklch(0.48 0.16 250);
+  
+  /* Estatus semánticos corporativos */
+  --success: oklch(0.55 0.15 140); /* Verde esmeralda (PASS) */
+  --success-foreground: oklch(0.99 0 0);
+  
+  --warning: oklch(0.75 0.15 70); /* Naranja (WARN) */
+  --warning-foreground: oklch(0.2 0 0);
+  
+  --destructive: oklch(0.55 0.22 25); /* Rojo (FAIL) */
+  --destructive-foreground: oklch(0.99 0 0);
+  
+  --info: oklch(0.6 0.15 230); /* Azul celeste (INFO) */
+  --info-foreground: oklch(0.99 0 0);
+  
+  --border: oklch(0.92 0.005 240);
+  --input: oklch(0.92 0.005 240);
+  --ring: oklch(0.48 0.16 250 / 30%);
+  
+  --radius: 0.75rem; /* 12px moderno */
+  
+  /* Sidebar */
+  --sidebar: oklch(0.99 0.003 240);
+  --sidebar-foreground: oklch(0.25 0.01 240);
+  --sidebar-primary: oklch(0.48 0.16 250);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.94 0.008 240);
+  --sidebar-accent-foreground: oklch(0.48 0.16 250);
+  --sidebar-border: oklch(0.92 0.005 240);
+  --sidebar-ring: oklch(0.48 0.16 250 / 30%);
+
+  /* Escala Tipográfica Global Enterprise (Typography scale variables) */
+  --ts-display-fs: 2.25rem;       /* 36px */
+  --ts-display-lh: 1.15;
+  --ts-display-fw: 800;
+
+  --ts-h1-fs: 1.75rem;            /* 28px */
+  --ts-h1-lh: 1.2;
+  --ts-h1-fw: 800;
+
+  --ts-h2-fs: 1.375rem;           /* 22px */
+  --ts-h2-lh: 1.25;
+  --ts-h2-fw: 700;
+
+  --ts-h3-fs: 1.125rem;           /* 18px */
+  --ts-h3-lh: 1.3;
+  --ts-h3-fw: 700;
+
+  --ts-h4-fs: 0.975rem;           /* 15.6px */
+  --ts-h4-lh: 1.35;
+  --ts-h4-fw: 600;
+
+  --ts-body-lg-fs: 0.975rem;      /* 15.6px */
+  --ts-body-lg-lh: 1.5;
+  --ts-body-lg-fw: 400;
+
+  --ts-body-fs: 0.875rem;         /* 14px */
+  --ts-body-lh: 1.5;
+  --ts-body-fw: 450;              /* Ajuste de legibilidad base */
+
+  --ts-body-sm-fs: 0.8rem;        /* 12.8px */
+  --ts-body-sm-lh: 1.45;
+  --ts-body-sm-fw: 500;
+
+  --ts-caption-fs: 0.725rem;      /* 11.6px */
+  --ts-caption-lh: 1.4;
+  --ts-caption-fw: 500;
+
+  --ts-badge-fs: 0.675rem;        /* 10.8px */
+  --ts-badge-lh: 1;
+  --ts-badge-fw: 700;
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
+  /* Variables preparadas para tema oscuro futuro */
+  --background: oklch(0.15 0.01 240);
+  --foreground: oklch(0.98 0.005 240);
+  --card: oklch(0.2 0.01 240);
+  --card-foreground: oklch(0.98 0.005 240);
+  --popover: oklch(0.2 0.01 240);
+  --popover-foreground: oklch(0.98 0.005 240);
+  --primary: oklch(0.55 0.15 240);
+  --primary-foreground: oklch(0.15 0.01 240);
+  --secondary: oklch(0.25 0.01 240);
+  --secondary-foreground: oklch(0.98 0.005 240);
+  --muted: oklch(0.25 0.01 240);
+  --muted-foreground: oklch(0.7 0.01 240);
+  --accent: oklch(0.25 0.01 240);
+  --accent-foreground: oklch(0.98 0.005 240);
+  --destructive: oklch(0.6 0.18 25);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.87 0 0);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --ring: oklch(0.55 0.15 240 / 45%);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border/80 outline-ring/50 transition-colors duration-150;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased selection:bg-primary/20;
+    font-size: var(--ts-body-fs);
+    line-height: var(--ts-body-lh);
+    font-weight: var(--ts-body-fw);
   }
   html {
     @apply font-sans;
   }
+}
+
+/* Clases de utilidad de la Escala Tipográfica (Typography utilities) */
+@layer utilities {
+  .text-display {
+    font-size: var(--ts-display-fs);
+    line-height: var(--ts-display-lh);
+    font-weight: var(--ts-display-fw);
+    letter-spacing: -0.03em;
+  }
+  .text-h1 {
+    font-size: var(--ts-h1-fs);
+    line-height: var(--ts-h1-lh);
+    font-weight: var(--ts-h1-fw);
+    letter-spacing: -0.02em;
+  }
+  .text-h2 {
+    font-size: var(--ts-h2-fs);
+    line-height: var(--ts-h2-lh);
+    font-weight: var(--ts-h2-fw);
+    letter-spacing: -0.01em;
+  }
+  .text-h3 {
+    font-size: var(--ts-h3-fs);
+    line-height: var(--ts-h3-lh);
+    font-weight: var(--ts-h3-fw);
+  }
+  .text-h4 {
+    font-size: var(--ts-h4-fs);
+    line-height: var(--ts-h4-lh);
+    font-weight: var(--ts-h4-fw);
+  }
+  .text-body-lg {
+    font-size: var(--ts-body-lg-fs);
+    line-height: var(--ts-body-lg-lh);
+    font-weight: var(--ts-body-lg-fw);
+  }
+  .text-body {
+    font-size: var(--ts-body-fs);
+    line-height: var(--ts-body-lh);
+    font-weight: var(--ts-body-fw);
+  }
+  .text-body-sm {
+    font-size: var(--ts-body-sm-fs);
+    line-height: var(--ts-body-sm-lh);
+    font-weight: var(--ts-body-sm-fw);
+  }
+  .text-caption {
+    font-size: var(--ts-caption-fs);
+    line-height: var(--ts-caption-lh);
+    font-weight: var(--ts-caption-fw);
+  }
+  .text-badge {
+    font-size: var(--ts-badge-fs);
+    line-height: var(--ts-badge-lh);
+    font-weight: var(--ts-badge-fw);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+}
+
+/* Clases de animación suaves para transiciones de UI */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }

@@ -17,6 +17,7 @@ from src.infrastructure.database.models.inventory_snapshot_item_model import Inv
 from src.infrastructure.database.models.import_session_model import ImportSessionModel
 from src.infrastructure.database.models.import_job_model import ImportJobModel
 from src.infrastructure.database.models.import_error_model import ImportErrorModel
+from src.infrastructure.database.models.annual_tariff_config_model import AnnualTariffConfigModel
 
 __all__ = [
     "ComparisonModel",
@@ -33,4 +34,5 @@ __all__ = [
     "ImportSessionModel",
     "ImportJobModel",
     "ImportErrorModel",
+    "AnnualTariffConfigModel",
 ]
