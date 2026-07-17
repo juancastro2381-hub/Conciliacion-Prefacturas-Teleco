@@ -35,11 +35,14 @@ export function EnterpriseMetric({
         className
       )}
     >
-      <div className="space-y-2">
-        <p className="text-body-sm text-muted-foreground uppercase">
+      <div className="flex-1 min-w-0 space-y-2 pr-2">
+        <p className="text-body-sm text-muted-foreground uppercase truncate">
           {title}
         </p>
-        <p className="text-display text-foreground leading-none">
+        <p
+          className="text-foreground leading-none font-black tracking-tight transition-all truncate text-h2 sm:text-h1 md:text-h1 lg:text-h2 xl:text-h1"
+          title={value.toString()}
+        >
           {value}
         </p>
         {trend && (

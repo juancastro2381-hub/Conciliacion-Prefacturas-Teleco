@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { 
   Plus, 
   Trash2, 
   Edit3, 
   Settings, 
   X,
-  Loader2
+  Loader2,
+  ChevronDown,
+  ChevronUp,
+  Calendar
 } from "lucide-react";
 
 import { apiGet, apiPost, apiDelete } from "@/lib/api/client";
@@ -54,14 +57,15 @@ export default function AnnualTariffConfigsPage() {
   const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().split("T")[0]);
   const [description, setDescription] = useState("");
 
+  // Estado para expandir/colapsar años
+  const [expandedYears, setExpandedYears] = useState<Record<number, boolean>>({});
+
   const loadConfigs = async () => {
     try {
       setLoading(true);
       setError(null);
       const data = await apiGet<AnnualTariffConfig[]>("/api/v1/annual-tariff-configs");
-      // Ordenar por año descendente y luego por proveedor
-      const sorted = [...data].sort((a, b) => b.year - a.year || a.provider.localeCompare(b.provider));
-      setConfigs(sorted);
+      setConfigs(data);
     } catch (err: any) {
       console.error(err);
       setError("No se pudieron cargar las configuraciones de tarifas anuales. Verifique la conexión.");
@@ -73,6 +77,33 @@ export default function AnnualTariffConfigsPage() {
   useEffect(() => {
     loadConfigs();
   }, []);
+
+  // Agrupar configuraciones por año de forma memoizada
+  const groupedConfigs = useMemo(() => {
+    const groups: Record<number, AnnualTariffConfig[]> = {};
+    configs.forEach((cfg) => {
+      if (!groups[cfg.year]) {
+        groups[cfg.year] = [];
+      }
+      groups[cfg.year].push(cfg);
+    });
+    
+    return Object.entries(groups)
+      .map(([yearStr, list]) => ({
+        year: parseInt(yearStr, 10),
+        list: list.sort((a, b) => a.provider.localeCompare(b.provider))
+      }))
+      .sort((a, b) => b.year - a.year);
+  }, [configs]);
+
+
+
+  const toggleYear = (yr: number) => {
+    setExpandedYears((prev) => ({
+      ...prev,
+      [yr]: !prev[yr]
+    }));
+  };
 
   const handleOpenCreateModal = () => {
     setIsEditing(false);
@@ -90,7 +121,6 @@ export default function AnnualTariffConfigsPage() {
     setEditingId(config.id);
     setProvider(config.provider);
     setYear(config.year);
-    // Convertir de tasa decimal a porcentaje (ej: 0.051 -> 5.1)
     setRatePercent((config.annual_adjustment_rate * 100).toFixed(2));
     setEffectiveFrom(config.effective_from);
     setDescription(config.description || "");
@@ -119,7 +149,6 @@ export default function AnnualTariffConfigsPage() {
 
     try {
       if (isEditing && editingId) {
-        // Enviar PUT al backend (solo permite actualizar tasa, vigencia y descripción)
         const updatePayload = {
           annual_adjustment_rate: rateDecimal,
           effective_from: effectiveFrom,
@@ -136,7 +165,6 @@ export default function AnnualTariffConfigsPage() {
           throw new Error(errBody.detail || "Error al actualizar.");
         }
       } else {
-        // Enviar POST para crear
         await apiPost<AnnualTariffConfig>("/api/v1/annual-tariff-configs", payload);
       }
       setIsModalOpen(false);
@@ -204,91 +232,137 @@ export default function AnnualTariffConfigsPage() {
           </div>
         )}
 
-        {/* Listado / Tabla en EnterpriseCard */}
-        <EnterpriseCard>
+        {/* Contenedor Principal (Organización en Cajas por Año) */}
+        <div className="space-y-6">
           {loading ? (
-            <div className="p-12 flex flex-col items-center justify-center text-muted-foreground select-none">
-              <Loader2 className="h-8 w-8 text-primary animate-spin mb-3" />
-              <p className="font-bold text-foreground text-body-sm">Cargando configuraciones tarifarias...</p>
-            </div>
-          ) : configs.length === 0 ? (
-            <div className="p-16 flex flex-col items-center justify-center text-center select-none">
-              <div className="w-14 h-14 bg-primary/[0.04] border border-primary/10 rounded-full flex items-center justify-center text-primary text-xl mb-4">
-                ⚙️
+            <EnterpriseCard>
+              <div className="p-12 flex flex-col items-center justify-center text-muted-foreground select-none">
+                <Loader2 className="h-8 w-8 text-primary animate-spin mb-3" />
+                <p className="font-bold text-foreground text-body-sm">Cargando configuraciones tarifarias...</p>
               </div>
-              <h3 className="text-h3 font-bold text-foreground">No hay ajustes configurados</h3>
-              <p className="text-body-sm text-muted-foreground mt-1 max-w-[340px] leading-relaxed">
-                Digitalice el primer ajuste tarifario para que el sistema reconozca la variación tarifaria de inicio de año.
-              </p>
-              <button
-                onClick={handleOpenCreateModal}
-                className="mt-4 bg-muted hover:bg-muted/80 text-foreground font-bold px-4 py-2 rounded-lg border border-border text-body-sm shadow-xs transition-all"
-              >
-                Configurar Ajuste
-              </button>
-            </div>
+            </EnterpriseCard>
+          ) : groupedConfigs.length === 0 ? (
+            <EnterpriseCard>
+              <div className="p-16 flex flex-col items-center justify-center text-center select-none">
+                <div className="w-14 h-14 bg-primary/[0.04] border border-primary/10 rounded-full flex items-center justify-center text-primary text-xl mb-4">
+                  ⚙️
+                </div>
+                <h3 className="text-h3 font-bold text-foreground">No hay ajustes configurados</h3>
+                <p className="text-body-sm text-muted-foreground mt-1 max-w-[340px] leading-relaxed">
+                  Digitalice el primer ajuste tarifario para que el sistema reconozca la variación tarifaria de inicio de año.
+                </p>
+                <button
+                  onClick={handleOpenCreateModal}
+                  className="mt-4 bg-muted hover:bg-muted/80 text-foreground font-bold px-4 py-2 rounded-lg border border-border text-body-sm shadow-xs transition-all"
+                >
+                  Configurar Ajuste
+                </button>
+              </div>
+            </EnterpriseCard>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-body">
-                <thead>
-                  <tr className="border-b border-border/60 text-muted-foreground font-bold">
-                    <th className="py-3 px-4">Proveedor</th>
-                    <th className="py-3 px-4">Año de Vigencia</th>
-                    <th className="py-3 px-4">Tasa de Ajuste</th>
-                    <th className="py-3 px-4">Fecha Inicio</th>
-                    <th className="py-3 px-4">Descripción / Motivo</th>
-                    <th className="py-3 px-4 text-right">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/40">
-                  {configs.map((config) => (
-                    <tr key={config.id} className="hover:bg-muted/20 transition-colors">
-                      <td className="py-3 px-4 font-bold text-foreground">
-                        {getProviderLabel(config.provider)}
-                      </td>
-                      <td className="py-3 px-4 text-muted-foreground font-bold">
-                        {config.year}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-bold text-emerald-600">
-                        {(config.annual_adjustment_rate * 100).toFixed(2)}%
-                      </td>
-                      <td className="py-3 px-4 text-muted-foreground font-mono font-medium">
-                        {config.effective_from}
-                      </td>
-                      <td className="py-3 px-4 text-muted-foreground max-w-xs truncate font-medium">
-                        {config.description || "-"}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex justify-end gap-2">
-                          <button
-                            onClick={() => handleOpenEditModal(config)}
-                            title="Editar Ajuste"
-                            className="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors border border-transparent hover:border-border"
-                          >
-                            <Edit3 className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            onClick={() => handleDelete(config.id)}
-                            title="Eliminar Ajuste"
-                            className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition-colors border border-transparent hover:border-destructive/20"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            groupedConfigs.map((group) => {
+              const isExpanded = !!expandedYears[group.year];
+              return (
+                <div
+                  key={group.year}
+                  className="bg-card border border-border/80 rounded-xl overflow-hidden shadow-2xs hover:shadow-xs transition-all duration-200"
+                >
+                  {/* Cabecera de la Caja (Year Header) */}
+                  <div
+                    onClick={() => toggleYear(group.year)}
+                    className="px-5 py-4 flex items-center justify-between cursor-pointer hover:bg-muted/20 select-none bg-muted/10 transition-colors border-b border-border/40"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-9 h-9 rounded-lg bg-primary/[0.04] border border-primary/10 flex items-center justify-center text-primary shrink-0">
+                        <Calendar className="h-4.5 w-4.5" />
+                      </div>
+                      <div>
+                        <h3 className="text-body font-black text-foreground">
+                          Vigencia Anual {group.year}
+                        </h3>
+                        <p className="text-caption text-muted-foreground font-semibold leading-none mt-0.5">
+                          {group.list.length} {group.list.length === 1 ? "operador configurado" : "operadores configurados"}
+                        </p>
+                      </div>
+                    </div>
+                    <div>
+                      {isExpanded ? (
+                        <ChevronUp className="h-5 w-5 text-muted-foreground" />
+                      ) : (
+                        <ChevronDown className="h-5 w-5 text-muted-foreground" />
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Cuerpo de la Caja (Tabla de Ajustes) */}
+                  {isExpanded && (
+                    <div className="overflow-x-auto animate-in fade-in duration-200">
+                      <table className="w-full text-left border-collapse text-body-sm">
+                        <thead>
+                          <tr className="border-b border-border/60 text-muted-foreground font-bold bg-muted/5">
+                            <th className="py-3 px-5">Proveedor</th>
+                            <th className="py-3 px-5">Tasa de Ajuste</th>
+                            <th className="py-3 px-5">Fecha Inicio</th>
+                            <th className="py-3 px-5">Descripción / Motivo</th>
+                            <th className="py-3 px-5 text-right">Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/40">
+                          {group.list.map((config) => (
+                            <tr key={config.id} className="hover:bg-muted/10 transition-colors">
+                              <td className="py-3.5 px-5 font-bold text-foreground">
+                                {getProviderLabel(config.provider)}
+                              </td>
+                              <td className="py-3.5 px-5 font-mono font-bold text-emerald-600">
+                                {(config.annual_adjustment_rate * 100).toFixed(2)}%
+                              </td>
+                              <td className="py-3.5 px-5 text-muted-foreground font-mono font-medium">
+                                {config.effective_from}
+                              </td>
+                              <td className="py-3.5 px-5 text-muted-foreground max-w-xs truncate font-medium">
+                                {config.description || "-"}
+                              </td>
+                              <td className="py-3.5 px-5 text-right">
+                                <div className="flex justify-end gap-2">
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenEditModal(config);
+                                    }}
+                                    title="Editar Ajuste"
+                                    className="p-1.5 hover:bg-muted text-muted-foreground hover:text-foreground rounded-lg transition-colors border border-transparent hover:border-border"
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDelete(config.id);
+                                    }}
+                                    title="Eliminar Ajuste"
+                                    className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition-colors border border-transparent hover:border-destructive/20"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
-        </EnterpriseCard>
+        </div>
 
         {/* Modal de Creación / Edición */}
         {isModalOpen && (
-          <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 select-none">
             <div className="bg-card border border-border/80 rounded-xl shadow-lg w-full max-w-md overflow-hidden flex flex-col animate-in fade-in duration-200 text-body">
-              <div className="px-6 py-4 border-b border-border/60 flex justify-between items-center bg-muted/30 select-none">
+              <div className="px-6 py-4 border-b border-border/60 flex justify-between items-center bg-muted/30">
                 <h2 className="font-bold text-h3 text-foreground flex items-center gap-2 uppercase tracking-wider">
                   <Settings className="h-4 w-4 text-primary" />
                   {isEditing ? "Editar Ajuste Anual" : "Nuevo Ajuste Anual"}
@@ -309,7 +383,7 @@ export default function AnnualTariffConfigsPage() {
                     disabled={isEditing}
                     value={provider}
                     onChange={(e) => setProvider(e.target.value)}
-                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 text-body"
+                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 text-body text-body-sm font-semibold"
                   >
                     {PROVIDERS.map((p) => (
                       <option key={p.value} value={p.value}>
@@ -330,7 +404,7 @@ export default function AnnualTariffConfigsPage() {
                       max={2100}
                       value={year}
                       onChange={(e) => setYear(parseInt(e.target.value, 10))}
-                      className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 font-mono text-body"
+                      className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50 font-mono text-body text-body-sm font-semibold"
                       required
                     />
                   </div>
@@ -346,7 +420,7 @@ export default function AnnualTariffConfigsPage() {
                         placeholder="5.10"
                         value={ratePercent}
                         onChange={(e) => setRatePercent(e.target.value)}
-                        className="w-full bg-background border border-border rounded-lg pl-3 pr-7 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono text-body"
+                        className="w-full bg-background border border-border rounded-lg pl-3 pr-7 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono text-body text-body-sm font-semibold"
                         required
                       />
                       <span className="absolute right-3 top-2 text-muted-foreground/60 font-bold">%</span>
@@ -361,7 +435,7 @@ export default function AnnualTariffConfigsPage() {
                     type="date"
                     value={effectiveFrom}
                     onChange={(e) => setEffectiveFrom(e.target.value)}
-                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono text-body"
+                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-mono text-body text-body-sm font-semibold"
                     required
                   />
                 </div>
@@ -373,7 +447,7 @@ export default function AnnualTariffConfigsPage() {
                     placeholder="Ejemplo: Reajuste anual por IPC Colombia 2026 del 5.10%"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary min-h-[60px] text-body"
+                    className="w-full bg-background border border-border rounded-lg px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary min-h-[60px] text-body text-body-sm font-medium"
                     maxLength={255}
                   />
                 </div>

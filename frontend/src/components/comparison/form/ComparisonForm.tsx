@@ -264,7 +264,13 @@ export function ComparisonForm() {
                   Atrás
                 </button>
               ) : (
-                <div />
+                <button
+                  type="button"
+                  onClick={() => router.push("/comparisons")}
+                  className="px-4 py-2 border border-destructive/20 hover:bg-destructive/[0.04] text-destructive hover:text-destructive/95 font-bold rounded-lg text-body-sm transition-colors"
+                >
+                  Cancelar
+                </button>
               )}
 
               {step < 3 ? (
