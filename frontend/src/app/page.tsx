@@ -131,7 +131,7 @@ export default function ControlCenterPage() {
       const results = c.results;
       if (!results) return;
       Object.keys(results).forEach((infra) => {
-        if (infra === "_trace") return;
+        if (infra.startsWith("_")) return;
         const res = results[infra];
         const deltaMotor = res.resultado_final || 0;
         const deltaPrefactura = res.diferencia || 0;

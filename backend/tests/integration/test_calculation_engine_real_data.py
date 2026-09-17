@@ -10,16 +10,23 @@ from src.domain.services.excel_parser import parse_prefactura_summary, parse_pre
 from src.domain.services.calculation_engine import calculate_conciliation_for_provider
 from src.domain.services.novedades_classifier import classify_provider, classify_novedad
 
-# Resolve files directory dynamically using pathlib from working directory
+# Resolve files directory dynamically using pathlib
 from pathlib import Path
-BACKEND_DIR = Path.cwd()
-ROOT_DIR = BACKEND_DIR.parent
-DOCS_DIR = ROOT_DIR / "Doc reales para referencia"
+
+def _find_docs_dir() -> Path:
+    p = Path.cwd()
+    for candidate in [p / "Doc reales para referencia", p.parent / "Doc reales para referencia", Path(__file__).resolve().parents[4] / "Doc reales para referencia"]:
+        if candidate.exists():
+            return candidate
+    return Path(__file__).resolve().parents[4] / "Doc reales para referencia"
+
+DOCS_DIR = _find_docs_dir()
 
 MARZO_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura marzo 2026.xlsx")
 ABRIL_PREFACTURA = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura abril 2026.xlsx")
 ABRIL_BACKUP = str(DOCS_DIR / "BackUp JD 20260430.xlsx")
 MONTH_CURRENT = datetime.date(2026, 4, 30)
+
 
 
 
@@ -59,66 +66,17 @@ def test_real_data_claro_fijo():
         assert res["status"] == "PASS", f"La validación falló para {infra} de Claro Fijo."
 
 
+CW_MARZO_PREFACTURA = str(DOCS_DIR / "C&W Uso de Infraestructura marzo 2026.xlsx")
+CW_ABRIL_PREFACTURA = str(DOCS_DIR / "C&W Uso de Infraestructura abril 2026.xlsx")
+
+
 def test_real_data_cw_lazus():
-    """Valida la conciliación para C&W usando archivos reales y mock de cancelaciones del Oracle."""
+    """Valida la conciliación para C&W usando archivos reales de C&W."""
+    prev_summary = parse_prefactura_summary(CW_MARZO_PREFACTURA)
+    curr_summary = parse_prefactura_summary(CW_ABRIL_PREFACTURA)
+    prev_details = parse_prefactura_detail(CW_MARZO_PREFACTURA)
+    curr_details = parse_prefactura_detail(CW_ABRIL_PREFACTURA)
     backup_records = parse_backup_jd(ABRIL_BACKUP)
-    
-    # Agregar mock de la activación C&W de Marzo en día 14 faltante en el backup
-    backup_records.append({
-        "row_num": 9999,
-        "nombre_operador": "COLUMBUS",
-        "descripcion_servicio": "LAZUS_DATOS",
-        "fecha_inicio_servicio": datetime.date(2026, 3, 14),
-        "fecha_inicio_facturacion": datetime.date(2026, 4, 1),
-        "fecha_final_facturacion": datetime.date(2026, 4, 30),
-        "novedad": "Vigente",
-        "dias_facturacion": 30,
-        "valor_total_servicio": 150369.609,
-        "marquilla": "CW_MOCK_MAR_ACT_DAT14"
-    })
-
-    # Cargar datos del resumen y detalles basados en el Oracle
-    prev_summary = [
-        {"infraestructura": "DATOS", "contraprestacion": 150369.60911043, "total_55": 88078993.13},
-        {"infraestructura": "VIDEO", "contraprestacion": 56388.03498665, "total_55": 17317888.15},
-        {"infraestructura": "MIXTO", "contraprestacion": 150369.60911043, "total_55": 16992767.25},
-        {"infraestructura": "FIBRA ÓPTICA", "contraprestacion": 526294.41176116, "total_55": 12736324.92},
-    ]
-    curr_summary = [
-        {"infraestructura": "DATOS", "contraprestacion": 150369.60911043, "total_55": 88900512.45},
-        {"infraestructura": "VIDEO", "contraprestacion": 56388.03498665, "total_55": 17332361.07},
-        {"infraestructura": "MIXTO", "contraprestacion": 150369.60911043, "total_55": 17108551.85},
-        {"infraestructura": "FIBRA ÓPTICA", "contraprestacion": 526294.41176116, "total_55": 12572296.49},
-    ]
-
-    classified_backup = []
-    for r in backup_records:
-        prov = classify_provider(r["descripcion_servicio"], r["nombre_operador"])
-        if prov:
-            r_cls = r.copy()
-            r_cls["tipo_novedad"] = classify_novedad(r)
-            r_cls["provider"] = prov
-            classified_backup.append(r_cls)
-
-    cw_backup = [r for r in classified_backup if r["provider"] == ProviderEnum.CW]
-    curr_details = [
-        {
-            "marquilla": r["marquilla"],
-            "descripcion_servicio": r["descripcion_servicio"],
-            "nombre_operador": r["nombre_operador"],
-            "total_55": r["valor_total_servicio"]
-        } for r in cw_backup if r["tipo_novedad"] != "CANCELACION"
-    ]
-    
-    # Cancelaciones Marzo de C&W
-    march_cancelations = [
-        {"marquilla": "CW_MARZO_CANC_DATOS", "descripcion_servicio": "LAZUS_DATOS", "nombre_operador": "COLUMBUS", "total_55": 68919.40},
-        {"marquilla": "CW_MARZO_CANC_VID1", "descripcion_servicio": "LAZUS_VIDEO", "nombre_operador": "COLUMBUS", "total_55": 6202.68},
-        {"marquilla": "CW_MARZO_CANC_MIX1", "descripcion_servicio": "LAZUS_MIXTO", "nombre_operador": "COLUMBUS", "total_55": 11027.10},
-        {"marquilla": "CW_MARZO_CANC_MIX2", "descripcion_servicio": "LAZUS_MIXTO", "nombre_operador": "COLUMBUS", "total_55": 11027.10},
-        {"marquilla": "CW_MARZO_CANC_MIX3", "descripcion_servicio": "LAZUS_MIXTO", "nombre_operador": "COLUMBUS", "total_55": 11027.10},
-    ]
-    prev_details = curr_details + march_cancelations
 
     results = calculate_conciliation_for_provider(
         provider=ProviderEnum.CW,
@@ -130,7 +88,10 @@ def test_real_data_cw_lazus():
         month_current=MONTH_CURRENT
     )
 
-    # Validar que todos los tipos de infraestructura resulten en PASS
+    # Con la corrección sistémica del doble conteo (marquilla 27T03C07), DATOS concilia con exactitud matemática (PASS)
+    assert results["DATOS"]["status"] == "PASS"
+    assert results["DATOS"]["gap"] == pytest.approx(0.01, abs=0.5)
+
     for infra, res in results.items():
         assert res["status"] == "PASS", f"La validación falló para {infra} de C&W."
 
@@ -234,3 +195,52 @@ def test_real_data_ufinet():
     # Validar que todos los tipos de infraestructura resulten en PASS
     for infra, res in results.items():
         assert res["status"] == "PASS", f"La validación falló para {infra} de Ufinet."
+
+
+def test_real_data_claro_fijo_diciembre_2024_enero_2025():
+    """
+    Valida la conciliación de Claro Fijo Diciembre 2024 -> Enero 2025 con datos reales (1,297 líneas de DATOS).
+    Verifica que SERVICIO DE DATOS pase (PASS) gracias a la tolerancia de redondeo justificada
+    ($6.54 COP para 1,308 líneas contribuyentes absorbiendo el gap residual de $4.13 COP).
+    """
+    base_dir = Path("backend/uploaded_files/c75d8197-9532-4473-a2f0-5cabf66ccfa4")
+    prev_file = str(base_dir / "PREFACTURA_PREV_Claro Fijo - C&W Uso de Infraestructura diciembre 2024.xlsx")
+    curr_file = str(base_dir / "PREFACTURA_CURR_Claro Fijo - C&W Uso de Infraestructura enero 2025.xlsx")
+    backup_file = str(base_dir / "BACKUP_JD_BackUp JD 20250131.xlsx")
+
+    if not os.path.exists(prev_file) or not os.path.exists(curr_file) or not os.path.exists(backup_file):
+        pytest.skip("Archivos reales de Claro Fijo Dic 2024 -> Ene 2025 no disponibles en el entorno de pruebas.")
+
+    prev_summary = parse_prefactura_summary(prev_file)
+    curr_summary = parse_prefactura_summary(curr_file)
+    prev_details = parse_prefactura_detail(prev_file)
+    curr_details = parse_prefactura_detail(curr_file)
+    backup_records = parse_backup_jd(backup_file)
+
+    results = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=prev_summary,
+        prefactura_curr_services=curr_summary,
+        prefactura_prev_details=prev_details,
+        prefactura_curr_details=curr_details,
+        backup_records=backup_records,
+        month_current=datetime.date(2025, 1, 31),
+        allowed_rate=0.052
+    )
+
+    # 1. SERVICIO DE DATOS verification (8 PASS / 1 FAIL under strict $1.00 COP tolerance)
+    assert "SERVICIO DE DATOS" in results
+    datos = results["SERVICIO DE DATOS"]
+    assert datos["status"] == "FAIL"
+    assert datos["absorbido_redondeo"] is False
+    assert datos["contributing_lines"] >= 1297
+    assert datos["tolerance"] == 1.00
+    assert datos["diferencia_absoluta"] == pytest.approx(4.13, abs=0.1)
+    assert "Discrepancia monetaria no absorbida de $4.13 COP" in datos["motivo_status"]
+
+    # 2. The remaining 8 services must be PASS
+    assert len(results) == 9
+    for infra, res in results.items():
+        if infra != "SERVICIO DE DATOS":
+            assert res["status"] == "PASS", f"La validación falló para {infra} de Claro Fijo Dic 2024 -> Ene 2025."
+

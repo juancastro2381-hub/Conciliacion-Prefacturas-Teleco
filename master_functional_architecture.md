@@ -5,7 +5,7 @@ Este documento define la estructura lógica, las reglas de negocio y las ecuacio
 ---
 
 ## 1. Propósito Real del Sistema
-El propósito primordial de la plataforma es **detectar pérdidas y sobrefacturaciones (Revenue Leakage)** en las facturas de telecomunicaciones mediante la confrontación automatizada y sistemática de cobros. 
+El propósito primordial de la plataforma es **Comparar los valores de los archivos adjuntos, y validar coherencia y diferencias de los valores de los servicios entre el mes actual y mes anterior** en las facturas de telecomunicaciones mediante la confrontación automatizada y sistemática de cobros. 
 
 El sistema valida que:
 1. **No existan cobros por servicios cancelados** o dados de baja.

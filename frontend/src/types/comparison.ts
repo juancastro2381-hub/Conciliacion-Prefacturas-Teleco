@@ -64,6 +64,105 @@ export interface Comparison {
   results?: Record<string, any>;
 }
 
+// ============================================================
+// Interfaces de Cálculo y Trazabilidad Forense (Fases 1 a 6)
+// ============================================================
+
+export interface FileSnapshotDTO {
+  file_id: string | null;
+  file_name: string;
+  file_type: string;
+  file_size_bytes: number;
+  sha256_checksum: string | null;
+  storage_type: string;
+}
+
+export interface CalculationSnapshotDTO {
+  engine_version: string;
+  rules_version: string;
+  rule_matrix_version: string;
+  rule_versions_breakdown: Record<string, { name: string; version: string; priority: number }>;
+  commercial_calendar_version: string;
+  commercial_days_per_month: number;
+  annual_ipc_rate: number;
+  annual_ipc_config_id: string | null;
+  decimal_tolerance_base: number;
+  rounding_scale: number;
+  tolerance_model_version: string;
+  parser_version: string;
+  movement_contract_version: string;
+  calculation_timestamp: string;
+  comparison_id: string;
+  provider: string;
+  previous_period: string;
+  current_period: string;
+  files_snapshot: FileSnapshotDTO[];
+  configuration_fingerprint: string;
+  metadata?: Record<string, any>;
+}
+
+export interface MovementRecordDTO {
+  marquilla: string;
+  nombre_tenedor: string;
+  tipo_novedad: "ACTIVACION" | "CANCELACION";
+  fecha_original: string | null;
+  mes_periodo: "PREV" | "CURR";
+  dia_original: number | null;
+  dia_comercial: number;
+  infraestructura: string;
+  proveedor: string;
+  valor_monetario: number;
+  dias_impactados: number;
+  source: string;
+  contributes_to_calculation: boolean;
+  motivo_calculo: string;
+}
+
+export interface MovementEvidenceDTO {
+  total_evaluated: number;
+  total_contributing: number;
+  activaciones_count: number;
+  cancelaciones_count: number;
+  records: MovementRecordDTO[];
+}
+
+export interface ServiceConciliationResultDTO {
+  status: "PASS" | "FAIL";
+  absorbido_redondeo: boolean;
+  motivo_status: string;
+  tolerancia_aplicada: number;
+  base_tolerance: number;
+  contributing_lines: number;
+  tolerance: number;
+  diferencia_absoluta: number;
+  contraprestacion: number;
+  contraprestacion_prev: number;
+  r55: number;
+  contraprestacion_base: number;
+  tarifa_diaria_55: number;
+  cantidad_prev: number;
+  cantidad_curr: number;
+  diferencia_cantidad: number;
+  diferencia: number;
+  resultado_final: number;
+  gap: number;
+  exceso_tarifa_detectado: boolean;
+  ajuste_tarifario_anual: number;
+  tasa_ajuste: number;
+  marzo?: {
+    activaciones: Array<{ marquilla: string; nombre_tenedor: string; dia: number; valor: number }>;
+    cancelaciones: Array<{ marquilla: string; nombre_tenedor: string; dia?: number; dias_sin_facturar?: number; valor: number }>;
+    neto: number;
+  };
+  abril?: {
+    activaciones: Array<{ marquilla: string; nombre_tenedor: string; dias: number; valor: number }>;
+    cancelaciones: Array<{ marquilla: string; nombre_tenedor: string; dias_sin_facturar: number; valor: number }>;
+    neto: number;
+  };
+  movements_evidence?: MovementEvidenceDTO;
+  trace?: Record<string, any>;
+}
+
 export interface UploadedFile {
   id: string;
   comparison_id: string;

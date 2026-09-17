@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+backend/.venv/
+.pytest_cache/
+*.pyc
+
+# Database data
+backend/db_data/
+
+# Uploaded files
+backend/uploaded_files/
+
+# Temporary / Reference probe files
+*.tmp
+Doc reales para referencia/temp_ref.xlsx

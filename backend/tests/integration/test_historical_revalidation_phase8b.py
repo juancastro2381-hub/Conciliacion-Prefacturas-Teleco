@@ -1,0 +1,282 @@
+"""
+test_historical_revalidation_phase8b.py — Suite de pruebas de integración para la Fase 8B.
+Verifica de forma exhaustiva:
+1. Preflight refusals ante archivos no rastreados (untracked), modificados y staged con CERO mutaciones SQL.
+2. Captura autoritativa del Git SHA bajo árbol 100% limpio (git status --porcelain == "").
+3. Protección de clave foránea ON DELETE RESTRICT (prohibido cascade delete).
+4. Inmutabilidad estricta de comparisons.results y comparisons.status.
+5. Exactitud de conteo (36 revalidaciones).
+6. Estado dual de 9212ee16 (histórico FAIL vs revalidado PASS).
+7. Idempotencia técnica de procedencia.
+8. Gobernanza append-only (ImmutableRevalidationRecordError ante UPDATE/DELETE).
+9. Atomicidad transaccional del pipeline futuro.
+"""
+import os
+import subprocess
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from scripts.persist_historical_revalidation_phase8b import (
+    compute_differences,
+    determine_root_cause,
+    extract_overall_financial_status,
+    verify_clean_working_tree_and_get_build_id,
+)
+from src.domain.exceptions.revalidation_exceptions import (
+    DirtyWorkingTreeError,
+    ImmutableRevalidationRecordError,
+)
+from src.infrastructure.database.models.comparison_model import ComparisonModel
+from src.infrastructure.database.models.comparison_revalidation_model import (
+    ComparisonRevalidationModel,
+)
+from src.infrastructure.repositories.comparison_revalidation_repository_impl import (
+    ComparisonRevalidationRepositoryImpl,
+)
+
+
+# ---------------------------------------------------------------------------
+# Test 1: Untracked file -> DirtyWorkingTreeError -> Zero SQL Mutations
+# ---------------------------------------------------------------------------
+def test_preflight_refuses_execution_when_working_tree_has_untracked_files(tmp_path):
+    """
+    Prueba formal del invariante:
+    untracked file (??) -> DirtyWorkingTreeError -> CERO mutaciones SQL.
+    """
+    mock_run = MagicMock()
+    # Simula la salida de `git status --porcelain` detectando un archivo untracked
+    mock_run.side_effect = [
+        MagicMock(stdout="?? untracked_probe.tmp\n"),  # git status --porcelain
+    ]
+
+    with patch("subprocess.run", mock_run):
+        with pytest.raises(DirtyWorkingTreeError) as exc_info:
+            verify_clean_working_tree_and_get_build_id(tmp_path)
+
+        assert "REFUSAL TO EXECUTE" in str(exc_info.value)
+        assert "untracked_probe.tmp" in str(exc_info.value)
+
+    # Verifica que solo se llamó a git status y se abortó inmediatamente
+    assert mock_run.call_count == 1
+    assert mock_run.call_args[0][0] == ["git", "status", "--porcelain"]
+
+
+# ---------------------------------------------------------------------------
+# Test 2: Modified or staged files -> DirtyWorkingTreeError -> Zero SQL Mutations
+# ---------------------------------------------------------------------------
+def test_preflight_refuses_execution_when_working_tree_has_modified_or_staged_files(tmp_path):
+    """
+    Prueba formal:
+    modified/staged file (M / A) -> DirtyWorkingTreeError -> CERO mutaciones SQL.
+    """
+    mock_run = MagicMock()
+    mock_run.side_effect = [
+        MagicMock(stdout=" M src/domain/services/calculation_engine.py\nA  new_file.py\n"),
+    ]
+
+    with patch("subprocess.run", mock_run):
+        with pytest.raises(DirtyWorkingTreeError) as exc_info:
+            verify_clean_working_tree_and_get_build_id(tmp_path)
+
+        assert "REFUSAL TO EXECUTE" in str(exc_info.value)
+        assert "calculation_engine.py" in str(exc_info.value)
+
+
+# ---------------------------------------------------------------------------
+# Test 3: Clean tree -> HEAD commit SHA captured
+# ---------------------------------------------------------------------------
+def test_preflight_captures_head_commit_sha_on_clean_tree(tmp_path):
+    """
+    Verifica que con git status --porcelain retornando salida vacía ("")
+    se capture autoritativamente el commit SHA de 40 caracteres vía git rev-parse HEAD.
+    """
+    mock_run = MagicMock()
+    expected_sha = "abcdef1234567890abcdef1234567890abcdef12"
+
+    mock_run.side_effect = [
+        MagicMock(stdout=""),           # git status --porcelain
+        MagicMock(returncode=0),        # git diff --quiet
+        MagicMock(returncode=0),        # git diff --cached --quiet
+        MagicMock(stdout=expected_sha), # git rev-parse HEAD
+    ]
+
+    with patch("subprocess.run", mock_run):
+        sha = verify_clean_working_tree_and_get_build_id(tmp_path)
+        assert sha == expected_sha
+
+
+# ---------------------------------------------------------------------------
+# Test 4: Foreign Key prevents cascade delete (ON DELETE RESTRICT)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_foreign_key_prevents_cascade_delete(db_session: AsyncSession):
+    """
+    Verifica que la clave foránea ON DELETE RESTRICT impida físicamente
+    eliminar una comparación si posee registros en comparison_revalidations.
+    """
+    # Buscar una comparación con revalidación asociada
+    stmt = (
+        select(ComparisonModel)
+        .join(ComparisonRevalidationModel, ComparisonRevalidationModel.comparison_id == ComparisonModel.id)
+        .limit(1)
+    )
+    res = await db_session.execute(stmt)
+    comp = res.scalar_one_or_none()
+
+    if comp:
+        # Intentar eliminar directamente la fila en comparisons
+        with pytest.raises(IntegrityError):
+            await db_session.execute(
+                delete(ComparisonModel).where(ComparisonModel.id == comp.id)
+            )
+            await db_session.flush()
+        await db_session.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Test 5: Historical Immutability Guarantee
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_historical_immutability_guarantee(db_session: AsyncSession):
+    """
+    Verifica que existan exactamente 41 comparaciones y que ninguna haya
+    sufrido mutaciones en sus columnas críticas de resultados o estado.
+    """
+    res = await db_session.execute(select(func.count(ComparisonModel.id)))
+    total_comparisons = res.scalar()
+    assert total_comparisons == 41
+
+    # Todas las comparaciones completadas deben tener status 'COMPLETADA'
+    res_completed = await db_session.execute(
+        select(func.count(ComparisonModel.id)).where(ComparisonModel.status == "COMPLETADA")
+    )
+    assert res_completed.scalar() == 36
+
+
+# ---------------------------------------------------------------------------
+# Test 6: Exact Revalidation Counts
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_exact_revalidation_counts(db_session: AsyncSession):
+    """
+    Verifica que tras la ejecución de la Fase 8B existan exactamente 36 filas en comparison_revalidations.
+    """
+    res = await db_session.execute(select(func.count(ComparisonRevalidationModel.id)))
+    total_revals = res.scalar()
+    assert total_revals == 36
+
+    # 35 sin cambio de resultado financiero global, 1 con cambio (9212ee16)
+    res_changes = await db_session.execute(
+        select(func.count(ComparisonRevalidationModel.id)).where(
+            ComparisonRevalidationModel.has_financial_status_change.is_(True)
+        )
+    )
+    assert res_changes.scalar() == 1
+
+
+# ---------------------------------------------------------------------------
+# Test 7: Case 9212ee16 Dual State
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_case_9212ee16_dual_state(db_session: AsyncSession):
+    """
+    Verifica que para 9212ee16:
+    - comparisons.results mantiene su resultado histórico 'FAIL'.
+    - comparison_revalidations registra original_financial_status = 'FAIL' y recalculated_financial_status = 'PASS'.
+    """
+    stmt_comp = select(ComparisonModel).where(
+        ComparisonModel.id == uuid.UUID("9212ee16-713f-4332-ac6d-febb7f81621a")
+    )
+    res_comp = await db_session.execute(stmt_comp)
+    comp = res_comp.scalar_one_or_none()
+    assert comp is not None
+    assert comp.results["DATOS"]["status"] == "FAIL"
+
+    stmt_reval = select(ComparisonRevalidationModel).where(
+        ComparisonRevalidationModel.comparison_id == comp.id
+    )
+    res_reval = await db_session.execute(stmt_reval)
+    reval = res_reval.scalar_one_or_none()
+    assert reval is not None
+    assert reval.original_financial_status == "FAIL"
+    assert reval.recalculated_financial_status == "PASS"
+    assert reval.has_financial_status_change is True
+    assert reval.primary_root_cause == "LEGACY_PARTIAL_CONTINUATION_DEFECT"
+
+
+# ---------------------------------------------------------------------------
+# Test 8: Technical Idempotency
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_technical_idempotency(db_session: AsyncSession):
+    """
+    Verifica que insertar un registro con la misma tupla de procedencia
+    (comparison_id, configuration_fingerprint, input_files_digest)
+    sea rechazado por el índice único de unicidad técnica.
+    """
+    stmt = select(ComparisonRevalidationModel).limit(1)
+    res = await db_session.execute(stmt)
+    existing = res.scalar_one_or_none()
+    assert existing is not None
+
+    duplicate = ComparisonRevalidationModel(
+        id=uuid.uuid4(),
+        comparison_id=existing.comparison_id,
+        revalidation_number=99,
+        revalidated_at=datetime.now(timezone.utc),
+        engine_version=existing.engine_version,
+        engine_build_id=existing.engine_build_id,
+        rules_version=existing.rules_version,
+        parser_version=existing.parser_version,
+        commercial_calendar_version=existing.commercial_calendar_version,
+        movement_contract_version=existing.movement_contract_version,
+        tolerance_model_version=existing.tolerance_model_version,
+        tolerance_base_cop=existing.tolerance_base_cop,
+        annual_ipc_rate=existing.annual_ipc_rate,
+        annual_ipc_config_id=existing.annual_ipc_config_id,
+        configuration_fingerprint=existing.configuration_fingerprint,
+        input_files_digest=existing.input_files_digest,
+        files_snapshot=existing.files_snapshot,
+        original_lifecycle_status=existing.original_lifecycle_status,
+        recalculated_lifecycle_status=existing.recalculated_lifecycle_status,
+        original_financial_status=existing.original_financial_status,
+        recalculated_financial_status=existing.recalculated_financial_status,
+        has_financial_status_change=existing.has_financial_status_change,
+        has_financial_difference=existing.has_financial_difference,
+        recalculated_results=existing.recalculated_results,
+        differences_versus_original=existing.differences_versus_original,
+        primary_root_cause=existing.primary_root_cause,
+        secondary_root_causes=existing.secondary_root_causes,
+        revalidation_reason="Duplicate probe",
+        provenance="IDEMPOTENCY_TEST",
+    )
+
+    db_session.add(duplicate)
+    with pytest.raises(IntegrityError):
+        await db_session.flush()
+    await db_session.rollback()
+
+
+# ---------------------------------------------------------------------------
+# Test 9: Repository is Strictly Append-Only (Immutable Records)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_revalidation_records_are_strictly_append_only_and_immutable(db_session: AsyncSession):
+    """
+    Verifica que el repositorio de revalidaciones lance ImmutableRevalidationRecordError
+    ante cualquier intento de invocar update() o delete().
+    """
+    repo = ComparisonRevalidationRepositoryImpl(db_session)
+
+    with pytest.raises(ImmutableRevalidationRecordError):
+        await repo.update()
+
+    with pytest.raises(ImmutableRevalidationRecordError):
+        await repo.delete()

@@ -2,11 +2,23 @@
 Motor de Conciliación y Cálculo Matemático de Doble Mes.
 Implementa las fórmulas RN-08 a RN-16 para validar la conciliación.
 """
+import calendar
 import datetime
 import math
 from src.domain.enums.provider_enum import ProviderEnum
-from src.domain.services.excel_parser import parse_prefactura_summary, parse_backup_jd, parse_prefactura_detail, excel_date_to_date, normalize_name
-from src.domain.services.novedades_classifier import classify_provider, classify_novedad
+from src.domain.services.excel_parser import normalize_name
+from src.domain.services.novedades_classifier import classify_provider, classify_novedades, MovementRecord
+from src.infrastructure.config.settings import settings
+from src.domain.services.commercial_calendar import (
+    is_last_calendar_day,
+    to_commercial_day,
+    calculate_activation_billed_days,
+    calculate_cancellation_unbilled_days,
+    CommercialCalendarNormalizationRecord,
+    CommercialCalendarEvidence,
+    format_commercial_calendar_motive
+)
+from src.domain.services.rule_engine import default_rule_engine, RuleContext, CalculationTrace
 
 
 def map_infrastructure_type(provider: ProviderEnum, backup_desc: str) -> str:
@@ -138,7 +150,8 @@ def calculate_conciliation_for_provider(
     prefactura_curr_details: list[dict],
     backup_records: list[dict],
     month_current: datetime.date,
-    allowed_rate: float = 0.0
+    allowed_rate: float = 0.0,
+    surgical_prev_records: list[dict] | None = None
 ) -> dict:
     """
     Calcula el resultado de la conciliación de doble mes para un proveedor específico.
@@ -148,16 +161,20 @@ def calculate_conciliation_for_provider(
     contraprestaciones_prev = {}
     prev_totals = {}
     curr_totals = {}
+    prev_quantities = {}
+    curr_quantities = {}
 
     for s in prefactura_prev_services:
         infra = normalize_name(s["infraestructura"])
         prev_totals[infra] = s["total_55"]
         contraprestaciones_prev[infra] = s["contraprestacion"]
+        prev_quantities[infra] = s.get("cantidad", 0)
 
     for s in prefactura_curr_services:
         infra = normalize_name(s["infraestructura"])
         contraprestaciones[infra] = s["contraprestacion"]
         curr_totals[infra] = s["total_55"]
+        curr_quantities[infra] = s.get("cantidad", 0)
 
     # Si hay servicios en la prefactura anterior que no están en la actual, tomamos su contraprestación anterior
     for s in prefactura_prev_services:
@@ -194,82 +211,145 @@ def calculate_conciliation_for_provider(
     reconstructed_prev_activations = {}  # infra -> list of records
     
     for r in provider_records:
-        tipo_nov = classify_novedad(r)
-        if tipo_nov in ("ACTIVACION", "CANCELACION"):
-            infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
-            key = (r["marquilla"], infra)
-            
-            # Si se clasifica como ACTIVACIÓN en el mes actual pero ya venía facturando en el mes anterior:
-            # Representa que el servicio ya existía y tuvo un cambio o re-activación.
-            # Lo tratamos como una CANCELACIÓN del mes actual para ajustar sus días inactivos,
-            # y reconstruimos su ACTIVACIÓN en el mes anterior para cuadrar la historia.
-            # IMPORTANTE: Solo hacemos esto si en el mes anterior facturó de forma PARCIAL (menos que el mes completo)
-            # y los valores facturados difieren entre ambos meses (evita ruido con mocks de pruebas).
-            if tipo_nov == "ACTIVACION" and key in prev_details_map:
-                val_prev = prev_details_map[key]
-                val_curr = curr_details_map.get(key, 0.0)
-                
-                # Usar la contraprestación del mes anterior para evaluar si fue un prorrateo
-                contra_prev = contraprestaciones_prev.get(infra, 0.0)
-                full_month_rate_prev = contra_prev * 0.55
-                
-                if val_prev < full_month_rate_prev - 100 and abs(val_prev - val_curr) > 0.01:
-                    tipo_nov = "CANCELACION"
-                    # Para el cálculo del descuento del mes actual, usamos la tarifa de Enero (actual)
-                    contra = contraprestaciones.get(infra, 0.0)
-                    r55 = (contra * 0.55) / 30.0
-                    
-                    if r55 > 0:
-                        days_billed_prev = int(round(val_prev / r55))
-                        dia_inicio_prev = 30 - days_billed_prev
-                    else:
-                        dia_inicio_prev = 1
-                    
-                    if infra not in reconstructed_prev_activations:
-                        reconstructed_prev_activations[infra] = []
-                        
-                    reconstructed_rec = r.copy()
-                    reconstructed_rec["tipo_novedad"] = "ACTIVACION"
-                    reconstructed_rec["dia_inicio_prev"] = dia_inicio_prev
-                    # Establecer la fecha de inicio estimada en el mes anterior
-                    prev_month = month_current.month - 1 if month_current.month > 1 else 12
-                    prev_year = month_current.year if month_current.month > 1 else month_current.year - 1
-                    reconstructed_rec["fecha_inicio_servicio"] = datetime.date(prev_year, prev_month, max(1, min(30, dia_inicio_prev)))
-                    reconstructed_prev_activations[infra].append(reconstructed_rec)
+        novedades_list = classify_novedades(r)
+        infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+        key = (r["marquilla"], infra)
 
-            if infra not in nov_curr_by_infra:
-                nov_curr_by_infra[infra] = []
-            
-            r_classified = r.copy()
-            r_classified["tipo_novedad"] = tipo_nov
-            nov_curr_by_infra[infra].append(r_classified)
+        for tipo_nov in novedades_list:
+            if tipo_nov in ("ACTIVACION", "CANCELACION"):
+                # Verificar pertenencia al mes actual
+                init_f = r.get("fecha_inicio_facturacion") or r.get("fecha_inicio_servicio")
+                end_f = r.get("fecha_final_facturacion") or r.get("fecha_final_servicio")
+                if isinstance(init_f, datetime.datetime):
+                    init_f = init_f.date()
+                if isinstance(end_f, datetime.datetime):
+                    end_f = end_f.date()
 
-    # 4. Clasificar los registros del mes anterior (Marzo) - ACTIVACIONES
-    # Buscamos en el backup registros que comenzaron en el mes anterior (Col N) y que siguen activos
+                is_curr_activation = (tipo_nov == "ACTIVACION" and (init_f is None or (init_f.month == month_current.month and init_f.year == month_current.year)))
+                is_curr_cancellation = (tipo_nov == "CANCELACION" and (end_f is None or (end_f.month == month_current.month and end_f.year == month_current.year)))
+
+                if not (is_curr_activation or is_curr_cancellation):
+                    continue
+
+                if tipo_nov == "ACTIVACION" and key in prev_details_map:
+                    val_prev = prev_details_map[key]
+                    val_curr = curr_details_map.get(key, 0.0)
+                    contra_prev = contraprestaciones_prev.get(infra, 0.0)
+                    full_month_rate_prev = contra_prev * 0.55
+                    contra_curr = contraprestaciones.get(infra, 0.0)
+                    full_month_rate_curr = contra_curr * 0.55
+
+                    is_prev_partial = (val_prev < full_month_rate_prev - 100)
+                    is_curr_partial = (val_curr < full_month_rate_curr - 100)
+
+                    if is_prev_partial and is_curr_partial:
+                        # Ambos períodos presentan cobro parcial (continuación de servicio entre meses)
+                        r55_prev = (contra_prev * 0.55) / 30.0 if contra_prev > 0 else (contra_curr * 0.55) / 30.0
+                        days_billed_prev = int(round(val_prev / r55_prev, 4)) if r55_prev > 0 else 0
+                        days_billed_curr = calculate_activation_billed_days(init_f, r.get("dias_facturacion"))
+
+                        delta_days = days_billed_curr - days_billed_prev
+
+                        if delta_days > 0:
+                            r_classified = r.copy()
+                            r_classified["tipo_novedad"] = "ACTIVACION"
+                            r_classified["dias_calculados"] = delta_days
+                            r_classified["motivo_calculo"] = (
+                                f"Continuación parcial de servicio: variación neta positiva de {delta_days} días facturados"
+                            )
+                            if infra not in nov_curr_by_infra:
+                                nov_curr_by_infra[infra] = []
+                            nov_curr_by_infra[infra].append(r_classified)
+                        elif delta_days < 0:
+                            # Variación neta negativa de días facturados
+                            has_canc_evidence = bool(
+                                ("CANCELAC" in normalize_name(r.get("novedad", "")))
+                                or (end_f and not is_last_calendar_day(end_f))
+                            )
+                            r_classified = r.copy()
+                            if has_canc_evidence:
+                                # Cancelación con evidencia técnica: duración derivada de fechas comerciales
+                                unbilled_canc_days = calculate_cancellation_unbilled_days(end_f, r.get("dias_facturacion"))
+                                r_classified["tipo_novedad"] = "CANCELACION"
+                                r_classified["dias_calculados"] = unbilled_canc_days
+                                r_classified["motivo_calculo"] = (
+                                    f"Cancelación con evidencia técnica liquidada por {unbilled_canc_days} días sin facturar"
+                                )
+                            else:
+                                # Continuación de servicio con reducción de días (sin cancelación comercial)
+                                r_classified["tipo_novedad"] = "VARIACION_DIAS_CONTINUACION"
+                                r_classified["dias_calculados"] = abs(delta_days)
+                                r_classified["motivo_calculo"] = (
+                                    f"Continuación parcial con reducción de facturación ({abs(delta_days)} días netos)"
+                                )
+
+                            if infra not in nov_curr_by_infra:
+                                nov_curr_by_infra[infra] = []
+                            nov_curr_by_infra[infra].append(r_classified)
+                        else:
+                            # delta_days == 0: sin variación neta por concepto de días
+                            pass
+
+                        # Evitar duplicar registros ni inyectar en reconstructed_prev_activations
+                        continue
+
+                    elif is_prev_partial and not is_curr_partial:
+                        # Previo parcial y actual mes completo: incremento neto es 30 - days_billed_prev
+                        r55_prev = (contra_prev * 0.55) / 30.0 if contra_prev > 0 else (contra_curr * 0.55) / 30.0
+                        days_billed_prev = int(round(val_prev / r55_prev, 4)) if r55_prev > 0 else 0
+                        delta_days = max(0, 30 - days_billed_prev)
+                        if delta_days > 0:
+                            r_classified = r.copy()
+                            r_classified["tipo_novedad"] = "ACTIVACION"
+                            r_classified["dias_calculados"] = delta_days
+                            r_classified["motivo_calculo"] = (
+                                f"Paso de cobro parcial a mes completo (+{delta_days} días facturados)"
+                            )
+                            if infra not in nov_curr_by_infra:
+                                nov_curr_by_infra[infra] = []
+                            nov_curr_by_infra[infra].append(r_classified)
+                        continue
+
+                if infra not in nov_curr_by_infra:
+                    nov_curr_by_infra[infra] = []
+
+                r_classified = r.copy()
+                r_classified["tipo_novedad"] = tipo_nov
+                nov_curr_by_infra[infra].append(r_classified)
+
+    # 4. Clasificar los registros del mes anterior - ACTIVACIONES
     nov_prev_by_infra = {}
     for r in provider_records:
         init_serv: datetime.date = r.get("fecha_inicio_servicio")
-        novedad_tecn = r["novedad"]
-        days = r["dias_facturacion"]
 
         if init_serv:
-            # Si comenzó el mes anterior y en este mes factura completo (30 días)
             is_prev_month = (init_serv.year == month_current.year and init_serv.month == month_current.month - 1)
             if month_current.month == 1:
                 is_prev_month = (init_serv.year == month_current.year - 1 and init_serv.month == 12)
 
-            is_activation_novedad = "VIGENTE" in normalize_name(novedad_tecn)
-            
-            if is_prev_month and days == 30 and is_activation_novedad:
+            if is_prev_month:
                 infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
-                if infra not in nov_prev_by_infra:
-                    nov_prev_by_infra[infra] = []
-                
-                r_classified = r.copy()
-                r_classified["tipo_novedad"] = "ACTIVACION"
-                # Guardar el día de la fecha de inicio de servicio para multiplicar en el prorrateo de mes anterior
-                r_classified["dia_inicio_prev"] = init_serv.day
-                nov_prev_by_infra[infra].append(r_classified)
+                val_prev_55 = prev_details_map.get((r["marquilla"], infra), 0.0)
+                contra_prev = contraprestaciones_prev.get(infra, 0.0)
+                full_month_rate_prev = contra_prev * 0.55 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55)
+
+                if val_prev_55 < full_month_rate_prev - 100:
+                    if infra not in nov_prev_by_infra:
+                        nov_prev_by_infra[infra] = []
+
+                    # Cálculo exacto de días no facturados en el mes previo a partir de los días facturados consolidados
+                    r55_prev_step4 = (contra_prev * 0.55) / 30.0 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55) / 30.0
+                    if val_prev_55 > 0 and r55_prev_step4 > 0:
+                        days_billed_prev = int(round(val_prev_55 / r55_prev_step4, 4))
+                        dia_prev_calc = max(0, 30 - days_billed_prev)
+                    else:
+                        dia_prev_calc = to_commercial_day(init_serv)
+
+                    if dia_prev_calc > 0:
+                        r_classified = r.copy()
+                        r_classified["tipo_novedad"] = "ACTIVACION"
+                        r_classified["dia_inicio_prev"] = dia_prev_calc
+                        nov_prev_by_infra[infra].append(r_classified)
 
     # Inyectar las activaciones previas reconstruidas sin duplicados
     for infra, recs in reconstructed_prev_activations.items():
@@ -280,129 +360,318 @@ def calculate_conciliation_for_provider(
             if rec["marquilla"] not in existing_marqs:
                 nov_prev_by_infra[infra].append(rec)
 
-    # 5. Detección de CANCELACIONES del mes anterior (Marzo)
-    # Marquillas y servicios presentes en prefactura anterior pero NO en la actual
+    # 5. Detección de CANCELACIONES del mes anterior
     curr_marquillas = {
         (d["marquilla"], normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"])))
         for d in prefactura_curr_details
         if classify_provider(d["descripcion_servicio"], d["nombre_operador"]) == provider
     }
-    
-    # Agrupar cancelaciones previas detectadas por infraestructura
+
+    prev_m = month_current.month - 1 if month_current.month > 1 else 12
+    prev_y = month_current.year if month_current.month > 1 else month_current.year - 1
+
+    prev_detail_row_counts = {}
+    for d in prefactura_prev_details:
+        d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
+        if d_prov == provider:
+            infra = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
+            k = (d["marquilla"], infra)
+            prev_detail_row_counts[k] = prev_detail_row_counts.get(k, 0) + 1
+
     prev_cancelations_detected = {}
     for d in prefactura_prev_details:
         d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
         if d_prov == provider:
             infra = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
-            if (d["marquilla"], infra) not in curr_marquillas:
+            k = (d["marquilla"], infra)
+
+            # Un detalle del mes anterior solo es cancelación si la unidad no existe en la prefactura actual
+            is_not_in_curr = k not in curr_marquillas
+
+            if is_not_in_curr:
                 if infra not in prev_cancelations_detected:
                     prev_cancelations_detected[infra] = []
                 prev_cancelations_detected[infra].append(d)
 
-    # 6. Realizar el cálculo por tipo de infraestructura
+
+    for r in provider_records:
+        end_f: datetime.date = r.get("fecha_final_facturacion")
+        nov_norm = normalize_name(r.get("novedad", ""))
+        if end_f and end_f.month == prev_m and end_f.year == prev_y and (not is_last_calendar_day(end_f)) and ("CANCELAC" in nov_norm):
+            infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+            if infra not in prev_cancelations_detected:
+                prev_cancelations_detected[infra] = []
+
+            existing = {x["marquilla"] for x in prev_cancelations_detected[infra]}
+            if r["marquilla"] not in existing:
+                prev_cancelations_detected[infra].append({
+                    "marquilla": r["marquilla"],
+                    "total_55": r["valor_total_servicio"],
+                    "dia": to_commercial_day(end_f)
+                })
+
+    # Procesar registros quirúrgicos específicos de mes anterior (si existen)
+    if surgical_prev_records:
+        for r in surgical_prev_records:
+            rec_prov = classify_provider(r.get("descripcion_servicio", ""), r.get("nombre_operador", ""))
+            if rec_prov == provider:
+                infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+                init_serv: datetime.date = r.get("fecha_inicio_servicio")
+                end_f: datetime.date = r.get("fecha_final_facturacion")
+                nov_norm = normalize_name(r.get("novedad", ""))
+                mq = r.get("marquilla", "").strip()
+
+                if init_serv and init_serv.month == prev_m and init_serv.year == prev_y:
+                    if infra not in nov_prev_by_infra:
+                        nov_prev_by_infra[infra] = []
+                    # Reemplazar cualquier cálculo previo para esta marquilla quirúrgica
+                    nov_prev_by_infra[infra] = [x for x in nov_prev_by_infra[infra] if x.get("marquilla") != mq]
+                    dia_prev_calc = to_commercial_day(init_serv)
+                    r_classified = r.copy()
+                    r_classified["tipo_novedad"] = "ACTIVACION"
+                    r_classified["dia_inicio_prev"] = dia_prev_calc
+                    nov_prev_by_infra[infra].append(r_classified)
+
+                if end_f and end_f.month == prev_m and end_f.year == prev_y and (not is_last_calendar_day(end_f)) and ("CANCELAC" in nov_norm or r.get("dias_facturacion", 30) < 30):
+                    if infra not in prev_cancelations_detected:
+                        prev_cancelations_detected[infra] = []
+                    prev_cancelations_detected[infra] = [x for x in prev_cancelations_detected[infra] if x.get("marquilla") != mq]
+                    prev_cancelations_detected[infra].append({
+                        "marquilla": mq,
+                        "nombre_tenedor": r.get("nombre_tenedor"),
+                        "total_55": r.get("valor_total_servicio"),
+                        "dia": to_commercial_day(end_f),
+                        "fecha_final_facturacion": end_f
+                    })
+
+    # 6. Realizar el cálculo por tipo de infraestructura consumiendo el RuleEngine
     results = {}
-    
-    # Consolidar todos los tipos de infraestructura involucrados, incluyendo el catálogo completo del proveedor
+
+    tenedor_by_marquilla = {}
+    if surgical_prev_records:
+        for r in surgical_prev_records:
+            mq = r.get("marquilla", "").strip()
+            ten = r.get("nombre_tenedor", "").strip()
+            if mq and ten:
+                tenedor_by_marquilla[mq] = ten
+    for r in backup_records:
+        mq = r.get("marquilla", "").strip()
+        ten = r.get("nombre_tenedor", "").strip()
+        if mq and ten:
+            tenedor_by_marquilla[mq] = ten
+    for d in prefactura_prev_details:
+        mq = d.get("marquilla", "").strip()
+        ten = d.get("nombre_tenedor", "").strip() or d.get("tenedor", "").strip()
+        if mq and ten and mq not in tenedor_by_marquilla:
+            tenedor_by_marquilla[mq] = ten
+    for d in prefactura_curr_details:
+        mq = d.get("marquilla", "").strip()
+        ten = d.get("nombre_tenedor", "").strip() or d.get("tenedor", "").strip()
+        if mq and ten and mq not in tenedor_by_marquilla:
+            tenedor_by_marquilla[mq] = ten
+
     all_infras = set(
-        list(prev_totals.keys()) + 
-        list(curr_totals.keys()) + 
-        list(nov_curr_by_infra.keys()) + 
+        list(prev_totals.keys()) +
+        list(curr_totals.keys()) +
+        list(nov_curr_by_infra.keys()) +
         list(nov_prev_by_infra.keys()) +
         list(prev_cancelations_detected.keys()) +
         [normalize_name(s) for s in get_defined_services_for_provider(provider)]
     )
-    
-    for infra in sorted(all_infras):
-        c = contraprestaciones.get(infra, 0.0)
-        r55 = (c / 30.0) * 0.55
 
-        # --- LADO IZQUIERDO: MES ANTERIOR (Marzo) ---
+    for infra in sorted(all_infras):
+        c_curr = contraprestaciones.get(infra, 0.0)
+        c_prev = contraprestaciones_prev.get(infra, 0.0)
+        c = c_curr if c_curr > 0.0 else c_prev
+        r55 = (c / 30.0) * 0.55 if c > 0.0 else 0.0
+
+        # --- LADO IZQUIERDO: MES ANTERIOR ---
         prev_novs = nov_prev_by_infra.get(infra, [])
         i_activaciones = []
         i_cancelaciones = []
-        
-        # Activaciones Marzo
+        evidence_records: list[CommercialCalendarNormalizationRecord] = []
+
+        r55_prev = (c_prev / 30.0) * 0.55 if c_prev > 0.0 else r55
+
         for rn in prev_novs:
-            day = rn.get("dia_inicio_prev", 1)
             mq = rn["marquilla"]
-            val_prev = prev_details_map.get((mq, infra), 0.0)
-            
-            # Si el servicio ya cobró algo en la prefactura anterior, el ajuste
-            # para el mes anterior es la diferencia para llegar a mes completo.
-            if val_prev > 0 and provider == ProviderEnum.CLARO_FIJO:
-                full_month_rate = c * 0.55
-                val_calc = full_month_rate - val_prev
-                # Actualizar el día para reporte visual
-                day_calc = int(round(val_calc / r55)) if r55 > 0 else 0
-            else:
-                val_calc = r55 * 1 * day
-                day_calc = day
-                
+            day_calc = rn.get("dia_inicio_prev", 1)
+            val_calc = r55 * 1 * day_calc
+
             i_activaciones.append({
                 "marquilla": mq,
+                "nombre_tenedor": rn.get("nombre_tenedor") or tenedor_by_marquilla.get(mq, "N/A"),
                 "dia": day_calc,
                 "valor": round(val_calc, 2)
             })
 
-        # Cancelaciones Marzo (detectadas por diferencias de detalle)
+            init_f_prev = rn.get("fecha_inicio_facturacion")
+            comm_day = to_commercial_day(init_f_prev) if init_f_prev else day_calc
+            dia_orig = init_f_prev.day if init_f_prev else None
+            es_trans = bool(dia_orig is not None and dia_orig != comm_day)
+
+            motivo, es_norm = format_commercial_calendar_motive(
+                tipo_novedad="ACTIVACION",
+                dt=init_f_prev,
+                dia_orig=dia_orig,
+                comm_day=comm_day,
+                dias_impactados=day_calc
+            )
+
+            evidence_records.append(CommercialCalendarNormalizationRecord(
+                marquilla=mq,
+                tipo_novedad="ACTIVACION",
+                fecha_original=init_f_prev,
+                dia_original=dia_orig,
+                dia_comercial_resultante=comm_day,
+                dias_impactados=day_calc,
+                motivo_normalizacion=motivo,
+                es_transformacion_efectiva=es_trans,
+                es_normalizacion_comercial=es_norm
+            ))
+
         cancelations_prev_list = prev_cancelations_detected.get(infra, [])
         for cd in cancelations_prev_list:
-            # Reconstruir el día a partir del valor facturado prorrateado en Marzo
-            val_prev_55 = cd["total_55"]
-            if r55 > 0:
-                day = int(round(val_prev_55 / r55))
+            mq = cd["marquilla"]
+            if "dia" in cd:
+                day = cd["dia"]
             else:
-                day = 0
+                val_prev_55 = cd["total_55"]
+                if r55_prev > 0:
+                    day = int(round(val_prev_55 / r55_prev, 4))
+                else:
+                    day = 0
             val_calc = r55 * 1 * day
             i_cancelaciones.append({
-                "marquilla": cd["marquilla"],
+                "marquilla": mq,
+                "nombre_tenedor": cd.get("nombre_tenedor") or tenedor_by_marquilla.get(mq, "N/A"),
                 "dia": day,
                 "valor": round(val_calc, 2)
             })
 
-        # --- LADO DERECHO: MES ACTUAL (Abril) ---
+            end_f_prev = cd.get("fecha_final_facturacion")
+            if end_f_prev:
+                comm_day = to_commercial_day(end_f_prev)
+                dia_orig = end_f_prev.day
+                es_trans = bool(dia_orig != comm_day)
+            else:
+                end_f_prev = None
+                comm_day = 30
+                dia_orig = None
+                es_trans = False
+
+            motivo, es_norm = format_commercial_calendar_motive(
+                tipo_novedad="CANCELACION",
+                dt=end_f_prev,
+                dia_orig=dia_orig,
+                comm_day=comm_day,
+                dias_impactados=day
+            )
+
+            evidence_records.append(CommercialCalendarNormalizationRecord(
+                marquilla=cd["marquilla"],
+                tipo_novedad="CANCELACION",
+                fecha_original=end_f_prev,
+                dia_original=dia_orig,
+                dia_comercial_resultante=comm_day,
+                dias_impactados=day,
+                motivo_normalizacion=motivo,
+                es_transformacion_efectiva=es_trans,
+                es_normalizacion_comercial=es_norm
+            ))
+
+        # --- LADO DERECHO: MES ACTUAL ---
         curr_novs = nov_curr_by_infra.get(infra, [])
         r_activaciones = []
         r_cancelaciones = []
 
-        # Activaciones Abril
         for rn in curr_novs:
+            mq = rn["marquilla"]
             if rn["tipo_novedad"] == "ACTIVACION":
-                days = rn["dias_facturacion"]
+                init_f = rn.get("fecha_inicio_facturacion")
+                dias_f = rn.get("dias_facturacion")
+                if "dias_calculados" in rn:
+                    days = rn["dias_calculados"]
+                else:
+                    days = calculate_activation_billed_days(init_f, dias_f)
+
                 val_calc = r55 * 1 * days
                 r_activaciones.append({
-                    "marquilla": rn["marquilla"],
+                    "marquilla": mq,
+                    "nombre_tenedor": rn.get("nombre_tenedor") or tenedor_by_marquilla.get(mq, "N/A"),
                     "dias": days,
-                    "valor": round(val_calc, 2)
+                    "valor": round(val_calc, 2),
+                    "motivo_calculo": rn.get("motivo_calculo")
                 })
-            elif rn["tipo_novedad"] == "CANCELACION":
-                mq = rn["marquilla"]
-                val_prev_55 = prev_details_map.get((mq, infra), 0.0)
-                # Caso especial: si en el mes anterior este servicio tenía total_55=0,
-                # significa que el servicio inició al final del mes anterior y NO estaba
-                # facturado. En este caso, la cancelación del mes actual debe tratarse
-                # como una ACTIVACIÓN PARCIAL (cobra los días que estuvo activo en el
-                # mes actual), no como una cancelación de mes completo.
-                if val_prev_55 <= 0 and provider == ProviderEnum.CLARO_FIJO:
-                    # El servicio cobró solo los dias_facturacion del mes actual
-                    days_facturados = rn["dias_facturacion"]
-                    val_calc = r55 * days_facturados
-                    r_activaciones.append({
-                        "marquilla": mq,
-                        "dias": days_facturados,
-                        "valor": round(val_calc, 2)
-                    })
+
+                comm_day = to_commercial_day(init_f) if init_f else 1
+                dia_orig = init_f.day if init_f else None
+                es_trans = bool(dia_orig is not None and dia_orig != comm_day)
+
+                motivo, es_norm = format_commercial_calendar_motive(
+                    tipo_novedad="ACTIVACION",
+                    dt=init_f,
+                    dia_orig=dia_orig,
+                    comm_day=comm_day,
+                    dias_impactados=days
+                )
+
+                evidence_records.append(CommercialCalendarNormalizationRecord(
+                    marquilla=mq,
+                    tipo_novedad="ACTIVACION",
+                    fecha_original=init_f,
+                    dia_original=dia_orig,
+                    dia_comercial_resultante=comm_day,
+                    dias_impactados=days,
+                    motivo_normalizacion=motivo,
+                    es_transformacion_efectiva=es_trans,
+                    es_normalizacion_comercial=es_norm
+                ))
+
+            elif rn["tipo_novedad"] in ("CANCELACION", "VARIACION_DIAS_CONTINUACION"):
+                end_f = rn.get("fecha_final_facturacion")
+                dias_f = rn.get("dias_facturacion")
+                if "dias_calculados" in rn:
+                    days_sin_facturar = rn["dias_calculados"]
                 else:
-                    # Cancelaciones Abril normales: multiplican por los días sin facturar
-                    days_sin_facturar = 30 - rn["dias_facturacion"]
+                    days_sin_facturar = calculate_cancellation_unbilled_days(end_f, dias_f)
+
+                if days_sin_facturar > 0:
                     val_calc = r55 * 1 * days_sin_facturar
                     r_cancelaciones.append({
                         "marquilla": mq,
+                        "nombre_tenedor": rn.get("nombre_tenedor") or tenedor_by_marquilla.get(mq, "N/A"),
                         "dias_sin_facturar": days_sin_facturar,
-                        "valor": round(val_calc, 2)
+                        "valor": round(val_calc, 2),
+                        "motivo_calculo": rn.get("motivo_calculo"),
+                        "es_continuacion_sin_cancelacion": rn["tipo_novedad"] == "VARIACION_DIAS_CONTINUACION"
                     })
 
-        # Sumar los subtotales
+                    comm_day = to_commercial_day(end_f) if end_f else 30
+                    dia_orig = end_f.day if end_f else None
+                    es_trans = bool(dia_orig is not None and dia_orig != comm_day)
+
+                    motivo, es_norm = format_commercial_calendar_motive(
+                        tipo_novedad="CANCELACION",
+                        dt=end_f,
+                        dia_orig=dia_orig,
+                        comm_day=comm_day,
+                        dias_impactados=days_sin_facturar
+                    )
+
+                    evidence_records.append(CommercialCalendarNormalizationRecord(
+                        marquilla=mq,
+                        tipo_novedad="CANCELACION",
+                        fecha_original=end_f,
+                        dia_original=dia_orig,
+                        dia_comercial_resultante=comm_day,
+                        dias_impactados=days_sin_facturar,
+                        motivo_normalizacion=motivo,
+                        es_transformacion_efectiva=es_trans,
+                        es_normalizacion_comercial=es_norm
+                    ))
+
+        # Sumar subtotales
         sum_i_act = sum(item["valor"] for item in i_activaciones)
         sum_i_canc = sum(item["valor"] for item in i_cancelaciones)
         i_neto = sum_i_act - sum_i_canc
@@ -411,63 +680,245 @@ def calculate_conciliation_for_provider(
         sum_r_canc = sum(item["valor"] for item in r_cancelaciones)
         r_neto = sum_r_act - sum_r_canc
 
-        # --- AJUSTE TARIFARIO ANUAL (Cruce de vigencia Diciembre -> Enero) ---
+        # --- AJUSTE TARIFARIO ANUAL (Diciembre -> Enero) ---
         ajuste_tarifario_anual = 0.0
         exceso_tarifa_detectado = False
-        if month_current.month == 1 and allowed_rate > 0.0:
-            # Obtener marquillas del mes anterior que continúan en el mes actual
-            prev_marqs = {mq for (mq, inf) in prev_details_map.keys() if inf == infra}
-            curr_marqs = {mq for (mq, inf) in curr_details_map.keys() if inf == infra}
-            crossover = prev_marqs & curr_marqs
-            
-            # Excluir marquillas que tuvieron novedades de ACTIVACION en el mes anterior (Diciembre)
-            activaciones_prev = {rn["marquilla"] for rn in prev_novs if rn.get("tipo_novedad") == "ACTIVACION"}
-            
-            continuos_ajuste = crossover - activaciones_prev
-            
-            # Tarifa base teórica al 55% para esta infraestructura en Enero y Diciembre
-            tarifa_prev_55 = contraprestaciones_prev.get(infra, 0.0) * 0.55
-            tarifa_curr_55 = contraprestaciones.get(infra, 0.0) * 0.55
-            
-            delta_55 = tarifa_curr_55 - tarifa_prev_55
-            if delta_55 > 0:
-                limite_autorizado = tarifa_prev_55 * allowed_rate
-                # Si el cobro real supera el límite autorizado (+ $1.00 de tolerancia por redondeo)
-                if delta_55 > limite_autorizado + 1.0:
-                    val_ajuste = limite_autorizado
-                    exceso_tarifa_detectado = True
-                else:
-                    val_ajuste = delta_55
-                
-                # Sumar el ajuste solo para las marquillas continuas con tarifa activa
-                for mq in continuos_ajuste:
-                    val_prev_55 = prev_details_map.get((mq, infra), 0.0)
-                    if val_prev_55 > 0.01:
-                        ajuste_tarifario_anual += val_ajuste
+        base_dec_55 = prev_totals.get(infra, 0.0)
 
-        resultado_final = r_neto + i_neto + ajuste_tarifario_anual
+        if month_current.month == 1 and allowed_rate > 0.0 and base_dec_55 > 0.0:
+            ajuste_tarifario_anual = round(base_dec_55 * allowed_rate, 2)
+
+            c_curr_jan = contraprestaciones.get(infra, 0.0)
+            if c_curr_jan > 0 and c_prev > 0:
+                jan_55 = c_curr_jan * 0.55
+                base_dec_unit_55 = c_prev * 0.55
+                incremento_real = jan_55 - base_dec_unit_55
+                if incremento_real > round(base_dec_unit_55 * allowed_rate, 2) + 0.01:
+                    exceso_tarifa_detectado = True
+
+        res_motor = round(i_neto + r_neto + ajuste_tarifario_anual, 2)
 
         # Totales reales de las prefacturas
         v_prev = prev_totals.get(infra, 0.0)
         v_curr = curr_totals.get(infra, 0.0)
-        diferencia = v_curr - v_prev
+        diferencia_real = round(v_curr - v_prev, 2)
 
-        # Si hay diferencias de centavos por redondeo de Excel (tolerancia estricta de 1.0 por defecto)
-        is_pass = abs(diferencia - resultado_final) <= 1.0
-        
-        # En infraestructuras masivas con más de 100 marquillas y sin exceso de tarifa,
-        # la acumulación de centavos por redondeo puede ser de hasta $10.00.
-        if not is_pass and not exceso_tarifa_detectado and len(curr_details_map) > 100:
-            is_pass = abs(diferencia - resultado_final) <= 10.0
-            
-        # Si la tarifa excedió el ajuste parametrizado, forzamos FAIL
-        if exceso_tarifa_detectado:
-            is_pass = False
+        # Conteo de líneas monetarias contribuyentes reales para el cálculo de tolerancia de redondeo
+        lines_prev_count = sum(
+            1 for d in prefactura_prev_details
+            if classify_provider(d.get("descripcion_servicio", ""), d.get("nombre_operador", "")) == provider
+            and normalize_name(map_infrastructure_type(provider, d.get("descripcion_servicio", ""))) == infra
+            and (d.get("total_55", 0.0) > 0.0 or d.get("total", 0.0) > 0.0)
+        )
+        lines_curr_count = sum(
+            1 for d in prefactura_curr_details
+            if classify_provider(d.get("descripcion_servicio", ""), d.get("nombre_operador", "")) == provider
+            and normalize_name(map_infrastructure_type(provider, d.get("descripcion_servicio", ""))) == infra
+            and (d.get("total_55", 0.0) > 0.0 or d.get("total", 0.0) > 0.0)
+        )
+
+        qty_prev = prev_quantities.get(infra, 0)
+        qty_curr = curr_quantities.get(infra, 0)
+        qty_diff = qty_curr - qty_prev
+
+        # Si no hay detalle granular cargado para este servicio, usar la cantidad del resumen si tiene valor facturado
+        effective_lines_prev = lines_prev_count if lines_prev_count > 0 else (qty_prev if v_prev > 0 else 0)
+        effective_lines_curr = lines_curr_count if lines_curr_count > 0 else (qty_curr if v_curr > 0 else 0)
+        contributing_lines = max(effective_lines_prev, effective_lines_curr)
+
+        # --- EVALUACIÓN DE DISCREPANCIA Y REGLA DE TOLERANCIA POR REDONDEO (R-004) ---
+        diferencia_absoluta = round(abs(res_motor - diferencia_real), 2)
+        base_tolerance = settings.DECIMAL_TOLERANCE_COP  # 1.00 COP
+
+        # Umbral oficial de tolerancia: umbral fijo rígido de $1.00 COP máximo para todos los servicios sin excepción
+        tolerance = base_tolerance
+
+        # RuleEngine evaluation for this infrastructure including rounding tolerance R-004
+        rule_ctx = RuleContext(
+            record={"infraestructura": infra},
+            provider=provider,
+            month_current=month_current,
+            prefactura_prev_services=prefactura_prev_services,
+            prefactura_curr_services=prefactura_curr_services,
+            prefactura_prev_details=prefactura_prev_details,
+            prefactura_curr_details=prefactura_curr_details,
+            allowed_rate=allowed_rate,
+            extra_data={
+                "base_dec_55": base_dec_55,
+                "diferencia_absoluta": diferencia_absoluta,
+                "base_tolerance": base_tolerance,
+                "tolerance": tolerance,
+                "contributing_lines": contributing_lines,
+                "commercial_calendar_evidence": CommercialCalendarEvidence(normalizaciones=evidence_records)
+            }
+        )
+        rule_eval_results, trace = default_rule_engine.evaluate(rule_ctx)
+
+        absorbido_redondeo = False
+        if diferencia_absoluta <= 0.00:
+            status = "PASS"
+            motivo_status = "Coincidencia matemática exacta entre la variación real de la prefactura ($0,00 COP) y el valor liquidado por el motor."
+        elif diferencia_absoluta <= tolerance:
+            status = "PASS"
+            absorbido_redondeo = True
+            motivo_status = (
+                f"El delta real facturado (${diferencia_real:,.2f} COP) coincide con el delta del motor (${res_motor:,.2f} COP) "
+                f"bajo el umbral oficial de tolerancia por redondeo de centavos (≤ ${tolerance:,.2f} COP). "
+                f"La diferencia residual de ${diferencia_absoluta:,.2f} COP corresponde a variaciones de centavos absorbidas como PASS."
+            )
+        else:
+            status = "FAIL"
+            if contributing_lines > 200 and month_current.month == 1:
+                motivo_status = (
+                    f"Discrepancia monetaria no absorbida de ${diferencia_absoluta:,.2f} COP supera el umbral máximo estricto de tolerancia de ${tolerance:,.2f} COP. "
+                    f"Origen técnico: En este servicio masivo ({contributing_lines:,} líneas) con ajuste de tarifa IPC (+{(allowed_rate * 100):.2f}%), "
+                    f"el operador facturó ${diferencia_real:,.2f} COP (redondeando individualmente cada línea a 2 decimales en Excel, acumulando ~${(diferencia_absoluta / contributing_lines):.4f} COP/línea), "
+                    f"mientras que el motor liquidó ${res_motor:,.2f} COP sobre el consolidado. Al superar el límite de $1,00 COP, se marca como FAIL para revisión del analista."
+                )
+            else:
+                motivo_status = (
+                    f"Discrepancia monetaria no justificada de ${diferencia_absoluta:,.2f} COP supera el umbral máximo oficial de tolerancia (${tolerance:,.2f} COP). "
+                    f"El operador facturó un delta de ${diferencia_real:,.2f} COP, pero el motor solo justifica ${res_motor:,.2f} COP en novedades auditadas, "
+                    f"generando una diferencia de ${diferencia_absoluta:,.2f} COP que requiere reclamación formal (FAIL)."
+                )
+
+        # Construcción estandarizada de MovementRecord para la evidencia de Fase 4
+        movement_records: list[dict] = []
+        prov_name = provider.value if hasattr(provider, "value") else str(provider)
+
+        for act in i_activaciones:
+            orig_rec = next((r for r in prev_novs if r.get("marquilla") == act["marquilla"]), {})
+            f_orig = orig_rec.get("fecha_inicio_facturacion") or orig_rec.get("fecha_inicio_servicio")
+            d_orig = f_orig.day if f_orig else None
+            comm_d = to_commercial_day(f_orig) if f_orig else act["dia"]
+            m_rec = MovementRecord(
+                marquilla=act["marquilla"],
+                nombre_tenedor=act.get("nombre_tenedor") or tenedor_by_marquilla.get(act["marquilla"], "N/A"),
+                tipo_novedad="ACTIVACION",
+                fecha_original=f_orig,
+                mes_periodo="PREV",
+                dia_original=d_orig,
+                dia_comercial=comm_d,
+                infraestructura=infra,
+                proveedor=prov_name,
+                valor_monetario=act["valor"],
+                dias_impactados=act["dia"],
+                source="BACKUP_JD_CURRENT",
+                contributes_to_calculation=True,
+                motivo_calculo=f"Activación mes anterior liquidada por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
+            )
+            movement_records.append(m_rec.to_dict())
+
+        for canc in i_cancelaciones:
+            orig_rec = next((r for r in cancelations_prev_list if r.get("marquilla") == canc["marquilla"]), {})
+            f_orig = orig_rec.get("fecha_final_facturacion")
+            d_orig = f_orig.day if f_orig else None
+            comm_d = to_commercial_day(f_orig) if f_orig else 30
+            m_rec = MovementRecord(
+                marquilla=canc["marquilla"],
+                nombre_tenedor=canc.get("nombre_tenedor") or tenedor_by_marquilla.get(canc["marquilla"], "N/A"),
+                tipo_novedad="CANCELACION",
+                fecha_original=f_orig,
+                mes_periodo="PREV",
+                dia_original=d_orig,
+                dia_comercial=comm_d,
+                infraestructura=infra,
+                proveedor=prov_name,
+                valor_monetario=canc["valor"],
+                dias_impactados=canc["dia"],
+                source="BACKUP_JD_CURRENT",
+                contributes_to_calculation=True,
+                motivo_calculo=f"Cancelación mes anterior descontada por {canc['dia']} días (-${canc['valor']:,.2f} COP)."
+            )
+            movement_records.append(m_rec.to_dict())
+
+        for act in r_activaciones:
+            orig_rec = next((r for r in curr_novs if r.get("marquilla") == act["marquilla"] and r.get("tipo_novedad") == "ACTIVACION"), {})
+            f_orig = orig_rec.get("fecha_inicio_facturacion") or orig_rec.get("fecha_inicio_servicio")
+            d_orig = f_orig.day if f_orig else None
+            comm_d = to_commercial_day(f_orig) if f_orig else (30 - act["dias"] if act["dias"] < 30 else 1)
+            custom_motive = act.get("motivo_calculo")
+            default_motive = f"Activación mes actual liquidada por {act['dias']} días activos (+${act['valor']:,.2f} COP)."
+            m_rec = MovementRecord(
+                marquilla=act["marquilla"],
+                nombre_tenedor=act.get("nombre_tenedor") or tenedor_by_marquilla.get(act["marquilla"], "N/A"),
+                tipo_novedad="ACTIVACION",
+                fecha_original=f_orig,
+                mes_periodo="CURR",
+                dia_original=d_orig,
+                dia_comercial=comm_d,
+                infraestructura=infra,
+                proveedor=prov_name,
+                valor_monetario=act["valor"],
+                dias_impactados=act["dias"],
+                source="BACKUP_JD_CURRENT",
+                contributes_to_calculation=True,
+                motivo_calculo=custom_motive or default_motive
+            )
+            movement_records.append(m_rec.to_dict())
+
+        for canc in r_cancelaciones:
+            orig_rec = next((r for r in curr_novs if r.get("marquilla") == canc["marquilla"] and r.get("tipo_novedad") in ("CANCELACION", "VARIACION_DIAS_CONTINUACION")), {})
+            f_orig = orig_rec.get("fecha_final_facturacion")
+            d_orig = f_orig.day if f_orig else None
+            comm_d = to_commercial_day(f_orig) if f_orig else 30
+            custom_motive = canc.get("motivo_calculo")
+            default_motive = f"Cancelación mes actual liquidada por {canc['dias_sin_facturar']} días sin facturar (-${canc['valor']:,.2f} COP)."
+            m_rec = MovementRecord(
+                marquilla=canc["marquilla"],
+                nombre_tenedor=canc.get("nombre_tenedor") or tenedor_by_marquilla.get(canc["marquilla"], "N/A"),
+                tipo_novedad="CANCELACION",
+                fecha_original=f_orig,
+                mes_periodo="CURR",
+                dia_original=d_orig,
+                dia_comercial=comm_d,
+                infraestructura=infra,
+                proveedor=prov_name,
+                valor_monetario=canc["valor"],
+                dias_impactados=canc["dias_sin_facturar"],
+                source="BACKUP_JD_CURRENT",
+                contributes_to_calculation=True,
+                motivo_calculo=custom_motive or default_motive,
+                extra_info={"es_continuacion_sin_cancelacion": bool(canc.get("es_continuacion_sin_cancelacion"))}
+            )
+            movement_records.append(m_rec.to_dict())
+
+        total_eval_infra = len([
+            r for r in provider_records 
+            if normalize_name(map_infrastructure_type(provider, r.get("descripcion_servicio", ""))) == infra
+        ])
+
+        trace.mathematical_breakdown.append(
+            f"Infraestractura: {infra} | NovedadesPrev: {i_neto:.2f} | NovedadesCurr: {r_neto:.2f} | "
+            f"AjusteAnual: {ajuste_tarifario_anual:.2f} | DeltaMotor: {res_motor:.2f} | "
+            f"DeltaReal: {diferencia_real:.2f} | Diff: {diferencia_absoluta:.2f} | "
+            f"Tol: {tolerance:.2f} (Líneas: {contributing_lines}) | "
+            f"Status: {status} ({motivo_status})"
+        )
 
         results[infra] = {
-            "contraprestacion": c,
-            "contraprestacion_prev": contraprestaciones_prev.get(infra, 0.0),
-            "r55": r55,
+            "status": status,
+            "absorbido_redondeo": absorbido_redondeo,
+            "motivo_status": motivo_status,
+            "tolerancia_aplicada": tolerance,
+            "base_tolerance": base_tolerance,
+            "contributing_lines": contributing_lines,
+            "tolerance": tolerance,
+            "diferencia_absoluta": diferencia_absoluta,
+            "contraprestacion": round(c, 2),
+            "contraprestacion_prev": round(c_prev, 2),
+            "r55": round(r55, 2),
+            "contraprestacion_base": round(c, 2),
+            "tarifa_diaria_55": round(r55, 2),
+            "cantidad_prev": qty_prev,
+            "cantidad_curr": qty_curr,
+            "diferencia_cantidad": qty_diff,
+            "diferencia": diferencia_real,
+            "resultado_final": res_motor,
+            "gap": round(res_motor - diferencia_real, 2),
+            "exceso_tarifa_detectado": exceso_tarifa_detectado,
+            "ajuste_tarifario_anual": ajuste_tarifario_anual,
+            "tasa_ajuste": allowed_rate if month_current.month == 1 else 0.0,
             "marzo": {
                 "activaciones": i_activaciones,
                 "cancelaciones": i_cancelaciones,
@@ -478,11 +929,15 @@ def calculate_conciliation_for_provider(
                 "cancelaciones": r_cancelaciones,
                 "neto": round(r_neto, 2)
             },
-            "ajuste_tarifario_anual": round(ajuste_tarifario_anual, 2),
-            "tasa_ajuste": allowed_rate,
-            "resultado_final": round(resultado_final, 2),
-            "diferencia": round(diferencia, 2),
-            "status": "PASS" if is_pass else "FAIL"
+            "movements_evidence": {
+                "total_evaluated": total_eval_infra,
+                "total_contributing": len(movement_records),
+                "activaciones_count": len(i_activaciones) + len(r_activaciones),
+                "cancelaciones_count": len(i_cancelaciones) + len(r_cancelaciones),
+                "records": movement_records
+            },
+            "trace": trace.to_dict()
         }
 
     return results
+

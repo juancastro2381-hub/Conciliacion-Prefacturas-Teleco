@@ -26,6 +26,7 @@ from src.infrastructure.database.base import Base
 if TYPE_CHECKING:
     from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
     from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
+    from src.infrastructure.database.models.comparison_revalidation_model import ComparisonRevalidationModel
 
 
 class ComparisonModel(Base):
@@ -109,6 +110,12 @@ class ComparisonModel(Base):
         cascade="all, delete-orphan",
         lazy="select",
         order_by="ComparisonLogModel.created_at.desc()",
+    )
+    revalidations: Mapped[list["ComparisonRevalidationModel"]] = relationship(
+        back_populates="comparison",
+        passive_deletes="all",
+        lazy="select",
+        order_by="ComparisonRevalidationModel.revalidation_number.asc()",
     )
 
     def __repr__(self) -> str:

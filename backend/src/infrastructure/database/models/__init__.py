@@ -18,10 +18,12 @@ from src.infrastructure.database.models.import_session_model import ImportSessio
 from src.infrastructure.database.models.import_job_model import ImportJobModel
 from src.infrastructure.database.models.import_error_model import ImportErrorModel
 from src.infrastructure.database.models.annual_tariff_config_model import AnnualTariffConfigModel
+from src.infrastructure.database.models.comparison_revalidation_model import ComparisonRevalidationModel
 
 __all__ = [
     "ComparisonModel",
     "ComparisonLogModel",
+    "ComparisonRevalidationModel",
     "InfrastructureModel",
     "UploadedFileModel",
     "MasterCatalogModel",

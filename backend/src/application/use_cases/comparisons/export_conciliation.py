@@ -309,8 +309,12 @@ class ExportConciliationUseCase:
         ws.cell(row=cierre_start+2, column=2, value="Resultado Final Motor (Delta Calculado)").font = font_regular
         ws.cell(row=cierre_start+2, column=2).border = thin_border
         
-        # Resultado Final = I_neto + R_neto
-        diff_calc_cell = ws.cell(row=cierre_start+2, column=3, value=f"=I{total_row}+R{total_row}")
+        # Resultado Final = I_neto + R_neto + AjusteAnual (si aplica)
+        total_ajuste_anual = round(sum(d.get("ajuste_tarifario_anual", 0.0) for d in results.values()), 2)
+        if total_ajuste_anual > 0:
+            diff_calc_cell = ws.cell(row=cierre_start+2, column=3, value=f"=I{total_row}+R{total_row}+{total_ajuste_anual}")
+        else:
+            diff_calc_cell = ws.cell(row=cierre_start+2, column=3, value=f"=I{total_row}+R{total_row}")
         diff_calc_cell.font = font_bold
         diff_calc_cell.number_format = "$#,##0.00"
         diff_calc_cell.border = thin_border
@@ -319,8 +323,8 @@ class ExportConciliationUseCase:
         ws.cell(row=cierre_start+3, column=2, value="Estado de la Conciliación").font = font_bold
         ws.cell(row=cierre_start+3, column=2).border = thin_border
         
-        # Fórmula: IF(ABS(DeltaReal - DeltaCalculado) <= 0.05, "PASS", "FAIL")
-        status_cell = ws.cell(row=cierre_start+3, column=3, value=f"=IF(ABS(C{cierre_start+1}-C{cierre_start+2})<=0.05, \"PASS\", \"FAIL\")")
+        # Fórmula: IF(ABS(DeltaReal - DeltaCalculado) <= 1.00, "PASS", "FAIL")
+        status_cell = ws.cell(row=cierre_start+3, column=3, value=f"=IF(ABS(C{cierre_start+1}-C{cierre_start+2})<=1.00, \"PASS\", \"FAIL\")")
         status_cell.font = font_bold
         status_cell.alignment = Alignment(horizontal="center")
         status_cell.border = thin_border

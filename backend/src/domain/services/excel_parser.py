@@ -7,12 +7,33 @@ import xml.etree.ElementTree as ET
 import datetime
 import os
 import re
+import unicodedata
+import logging
+from src.domain.services.commercial_calendar import normalize_dias_facturacion
+
+logger = logging.getLogger(__name__)
 
 NS = {'ns': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
 
 
+def col_letter_to_index(col: str) -> int:
+    """
+    Convierte una letra de columna de Excel (ej. 'A', 'F', 'AA') a su índice 1-based (ej. A=1, F=6, AA=27).
+    """
+    if not col:
+        return 0
+    idx = 0
+    for char in col.upper():
+        if 'A' <= char <= 'Z':
+            idx = idx * 26 + (ord(char) - ord('A') + 1)
+    return idx
+
+
 def normalize_name(name: str) -> str:
-    """Normaliza un nombre/texto: mayúsculas, espacios simples y sin tildes."""
+    """
+    Normaliza un nombre/texto general: mayúsculas, espacios simples y sin tildes.
+    Preserva caracteres alfanuméricos esenciales.
+    """
     if not name:
         return ""
     n = str(name).upper()
@@ -22,40 +43,120 @@ def normalize_name(name: str) -> str:
     return n
 
 
-def map_columns_by_headers(header_row: dict[str, str], mapping_rules: dict[str, list[str]]) -> dict[str, str]:
-    """Asocia las claves de las reglas a las letras de columna de Excel según los encabezados."""
-    result = {}
-    # 1. Intentar coincidencia exacta prioritizando el orden de las keywords en la regla
-    for prop, keywords in mapping_rules.items():
-        found = False
-        for kw in keywords:
-            kw_clean = normalize_name(kw)
-            for col_letter, cell_value in header_row.items():
-                cell_clean = normalize_name(cell_value)
-                if cell_clean == kw_clean:
-                    result[prop] = col_letter
-                    found = True
-                    break
-            if found:
-                break
-                
-    # 2. Si alguna propiedad no se mapeó, intentar coincidencia parcial prioritizando las keywords
-    for prop, keywords in mapping_rules.items():
-        if prop in result:
-            continue
-        found = False
-        for kw in keywords:
-            kw_clean = normalize_name(kw)
-            for col_letter, cell_value in header_row.items():
-                cell_clean = normalize_name(cell_value)
-                if kw_clean in cell_clean:
-                    result[prop] = col_letter
-                    found = True
-                    break
-            if found:
-                break
-    return result
+def normalize_header(header: str) -> str:
+    """
+    Normaliza encabezados de columnas de Excel eliminando:
+    - Superíndices (¹²³⁴⁵⁶⁷⁸⁹⁰) y subíndices (₀₁₂₃₄₅₆₇₈₉)
+    - Símbolos de notas al pie (*, †, ‡, #, §, ¶, ·)
+    - Puntuaciones, caracteres invisibles, saltos de línea y símbolos monetarios/porcentajes
+    - Acentos y diacríticos (via unicodedata NFKD)
+    Retorna una cadena limpia en mayúsculas sin espacios redundantes.
+    """
+    if not header:
+        return ""
+    s = str(header)
+    # Tabla de reemplazo / eliminación de superíndices, subíndices y marcas al pie
+    sub_super_map = str.maketrans({
+        '¹': '', '²': '', '³': '', '⁴': '', '⁵': '', '⁶': '', '⁷': '', '⁸': '', '⁹': '', '⁰': '',
+        '₀': '', '₁': '', '₂': '', '₃': '', '₄': '', '₅': '', '₆': '', '₇': '', '₈': '', '₉': '',
+        '*': '', '†': '', '‡': '', '#': '', '§': '', '¶': '', '·': ''
+    })
+    s = s.translate(sub_super_map)
+    
+    # Descomposición Unicode para quitar diacríticos/acentos
+    s = unicodedata.normalize('NFKD', s)
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    
+    # Reemplazar caracteres especiales y puntuación por espacios
+    s = re.sub(r'[^\w\s]', ' ', s)
+    s = re.sub(r'\s+', ' ', s).strip().upper()
+    s = s.replace('Ñ', 'N')
+    return s
 
+
+def map_columns_by_headers(
+    header_row: dict[str, str],
+    mapping_rules: dict[str, list[str]],
+    max_col_letter: str | None = None
+) -> dict[str, str]:
+    """
+    Asocia las claves de las reglas a las letras de columna de Excel según los encabezados,
+    priorizando determinísticamente las columnas de la tabla oficial frente a columnas auxiliares.
+
+    Niveles de prioridad determinísticos:
+    1. Tier 1: Coincidencia EXACTA dentro del límite de la tabla oficial (col <= max_col_letter).
+    2. Tier 2: Coincidencia por PALABRA/CONTENIDO dentro del límite de la tabla oficial.
+    3. Tier 3: Coincidencia EXACTA global (cualquier columna, priorizando de izquierda a derecha).
+    4. Tier 4: Coincidencia por PALABRA/CONTENIDO global (priorizando de izquierda a derecha).
+    """
+    result = {}
+    max_col_idx = col_letter_to_index(max_col_letter) if max_col_letter else 9999
+
+    # Ordenar columnas de izquierda a derecha físicamente
+    sorted_cols = sorted(header_row.keys(), key=lambda c: col_letter_to_index(c))
+
+    # Limpiar y normalizar encabezados disponibles
+    normalized_headers = {
+        col: normalize_header(header_row[col])
+        for col in sorted_cols
+        if header_row[col] and str(header_row[col]).strip()
+    }
+
+    for prop, keywords in mapping_rules.items():
+        matched_col = None
+
+        # --- TIER 1: Coincidencia EXACTA en tabla oficial (col <= max_col_idx) ---
+        for kw in keywords:
+            kw_clean = normalize_header(kw)
+            for col in sorted_cols:
+                if col_letter_to_index(col) <= max_col_idx and col in normalized_headers:
+                    if normalized_headers[col] == kw_clean:
+                        matched_col = col
+                        break
+            if matched_col:
+                break
+
+        # --- TIER 2: Coincidencia por CONTENIDO en tabla oficial (col <= max_col_idx) ---
+        if not matched_col:
+            for kw in keywords:
+                kw_clean = normalize_header(kw)
+                for col in sorted_cols:
+                    if col_letter_to_index(col) <= max_col_idx and col in normalized_headers:
+                        col_hdr = normalized_headers[col]
+                        if kw_clean in col_hdr or col_hdr in kw_clean:
+                            matched_col = col
+                            break
+                if matched_col:
+                    break
+
+        # --- TIER 3: Coincidencia EXACTA Global ---
+        if not matched_col:
+            for kw in keywords:
+                kw_clean = normalize_header(kw)
+                for col in sorted_cols:
+                    if col in normalized_headers and normalized_headers[col] == kw_clean:
+                        matched_col = col
+                        break
+                if matched_col:
+                    break
+
+        # --- TIER 4: Coincidencia por CONTENIDO Global ---
+        if not matched_col:
+            for kw in keywords:
+                kw_clean = normalize_header(kw)
+                for col in sorted_cols:
+                    if col in normalized_headers:
+                        col_hdr = normalized_headers[col]
+                        if kw_clean in col_hdr or col_hdr in kw_clean:
+                            matched_col = col
+                            break
+                if matched_col:
+                    break
+
+        if matched_col:
+            result[prop] = matched_col
+
+    return result
 
 
 def get_shared_strings(xlsx: zipfile.ZipFile) -> list[str]:
@@ -99,10 +200,8 @@ def get_sheet_rows(xlsx: zipfile.ZipFile, sheet_idx: int, shared_strings: list[s
     except KeyError:
         # Si falla, intentamos buscar en las relaciones de xl/workbook.xml.rels
         try:
-            # Intentar fallback alternativo buscando sheet_idx directamente en la lista física
             zip_files = xlsx.namelist()
             sheet_files = [f for f in zip_files if f.startswith('xl/worksheets/sheet')]
-            # Ordenar por el número en el nombre del archivo
             sheet_files.sort(key=lambda x: int(re.findall(r'\d+', x)[0]))
             data = xlsx.read(sheet_files[sheet_idx - 1])
         except Exception:
@@ -126,11 +225,6 @@ def get_sheet_rows(xlsx: zipfile.ZipFile, sheet_idx: int, shared_strings: list[s
                     val = shared_strings[int(val)]
                 except (IndexError, ValueError):
                     pass
-            # Si hay una fórmula, guardamos su expresión (o su valor si se prefiere)
-            if f_el is not None and f_el.text:
-                # Opcional: podemos concatenar formula con valor o priorizar valor
-                # Para nuestro motor, el valor calculado es lo que nos importa
-                pass
             cells[col] = val or ""
         if cells:
             rows[r_num] = cells
@@ -162,6 +256,7 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
     """
     Parsea la hoja resumen de una prefactura (ej. 'CLARO FIJO ', 'CLARO FIJO')
     y retorna la lista de servicios con sus contraprestaciones, cantidad y total al 55%.
+    Delimita estrictamente la búsqueda de cabeceras al área oficial de facturación (columnas A a P).
     """
     services = []
     if not os.path.exists(file_path):
@@ -169,10 +264,10 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
 
     # Reglas para identificar las columnas por nombre
     summary_rules = {
-        "infraestructura": ["infraestructura"],
-        "cantidad": ["cantidad"],
-        "contraprestacion": ["contraprestación", "contraprestacion", "contraprestacin"],
-        "total_55": ["55%"]
+        "infraestructura": ["infraestructura", "concepto", "descripcion"],
+        "cantidad": ["cantidad", "cant", "unidades", "servicios"],
+        "contraprestacion": ["contraprestacion", "contraprestación", "contraprestacin", "tarifa"],
+        "total_55": ["total cop al 55", "total 55", "55", "total al 55"]
     }
 
     with zipfile.ZipFile(file_path) as xlsx:
@@ -192,11 +287,19 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
         for r_num in sorted(rows.keys()):
             col_data = rows[r_num]
             
-            # Detectar fila de cabecera si contiene infraestructura y cantidad
-            has_infra = any("INFRAESTRUCTURA" in normalize_name(val) for val in col_data.values())
-            has_cant = any("CANTIDAD" in normalize_name(val) for val in col_data.values())
+            # Detectar fila de cabecera si contiene infraestructura y cantidad en columnas <= P (16)
+            has_infra = any(
+                "INFRAESTRUCTURA" in normalize_header(val)
+                for col, val in col_data.items()
+                if col_letter_to_index(col) <= 16
+            )
+            has_cant = any(
+                "CANTIDAD" in normalize_header(val)
+                for col, val in col_data.items()
+                if col_letter_to_index(col) <= 16
+            )
             if has_infra and has_cant:
-                current_mapping = map_columns_by_headers(col_data, summary_rules)
+                current_mapping = map_columns_by_headers(col_data, summary_rules, max_col_letter="P")
                 continue
                 
             # Si no hay mapeo aún, aplicar mapeo por defecto
@@ -236,18 +339,31 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
                 total_55_col = current_mapping.get("total_55")
                 
                 try:
-                    qty = int(float(col_data.get(qty_col, '0'))) if qty_col else 0
-                except ValueError:
+                    qty_raw = col_data.get(qty_col, '0')
+                    qty = int(round(float(qty_raw))) if qty_col and qty_raw else 0
+                except (ValueError, TypeError):
                     qty = 0
                 try:
-                    contra = float(col_data.get(contra_col, '0')) if contra_col else 0.0
-                except ValueError:
+                    contra_raw = col_data.get(contra_col, '0')
+                    contra = float(contra_raw) if contra_col and contra_raw else 0.0
+                except (ValueError, TypeError):
                     contra = 0.0
                 try:
-                    total_55 = float(col_data.get(total_55_col, '0')) if total_55_col else 0.0
-                except ValueError:
+                    val_raw = str(col_data.get(total_55_col, '0')).replace('$', '').replace(',', '').strip()
+                    if not val_raw or val_raw == '-' or val_raw == '$-':
+                        total_55 = 0.0
+                    else:
+                        total_55 = float(val_raw)
+                except (ValueError, TypeError):
                     total_55 = 0.0
                 
+                # Validación de integridad: Diagnosticar sin alterar silenciosamente
+                if qty == 0 and total_55 > 0.0:
+                    logger.warning(
+                        f"parse_prefactura_summary | Advertencia estructural en fila {r_num} ({infra}): "
+                        f"Cantidad=0 con Total55={total_55:,.2f}. Manteniendo valor original del archivo."
+                    )
+
                 infra_norm = normalize_name(infra)
                 services.append({
                     "infraestructura": infra_norm,
@@ -269,12 +385,13 @@ def parse_backup_jd(file_path: str) -> list[dict]:
 
     backup_rules = {
         "nombre_operador": ["nombre operador", "operador"],
-        "descripcion_servicio": ["descripción servicio", "descripcion servicio", "servicio"],
+        "nombre_tenedor": ["nombre tenedor", "tenedor"],
+        "descripcion_servicio": ["descripcion servicio", "servicio"],
         "fecha_inicio_servicio": ["fecha inicio servicio", "inicio servicio"],
-        "fecha_inicio_facturacion": ["fecha inicio facturación", "fecha inicio facturacion", "inicio facturación", "inicio facturacion"],
-        "fecha_final_facturacion": ["fecha final facturación", "fecha final facturacion", "final facturación", "final facturacion", "fin facturación", "fin facturacion"],
-        "novedad": ["descripción novedades tecn.", "novedades tecn", "novedades", "novedad"],
-        "dias_facturacion": ["días facturación", "dias facturacion", "dias facturados", "días facturados"],
+        "fecha_inicio_facturacion": ["fecha inicio facturacion", "inicio facturacion"],
+        "fecha_final_facturacion": ["fecha final facturacion", "final facturacion", "fin facturacion"],
+        "novedad": ["descripcion novedades tecn", "novedades tecn", "novedades", "novedad"],
+        "dias_facturacion": ["dias facturacion", "dias facturados"],
         "valor_total_servicio": ["valor total servicio", "valor total", "valor servicio"],
         "marquilla": ["marquilla"]
     }
@@ -307,6 +424,7 @@ def parse_backup_jd(file_path: str) -> list[dict]:
         if "marquilla" not in current_mapping:
             current_mapping = {
                 "nombre_operador": "D",
+                "nombre_tenedor": "I",
                 "descripcion_servicio": "M",
                 "fecha_inicio_servicio": "N",
                 "fecha_inicio_facturacion": "O",
@@ -318,6 +436,7 @@ def parse_backup_jd(file_path: str) -> list[dict]:
             }
 
         op_col = current_mapping.get("nombre_operador")
+        ten_col = current_mapping.get("nombre_tenedor")
         desc_col = current_mapping.get("descripcion_servicio")
         init_serv_col = current_mapping.get("fecha_inicio_servicio")
         init_col = current_mapping.get("fecha_inicio_facturacion")
@@ -341,12 +460,15 @@ def parse_backup_jd(file_path: str) -> list[dict]:
             end_date = excel_date_to_date(row_data.get(end_col, "")) if end_col else None
             novedad = row_data.get(nov_col, "").strip() if nov_col else ""
             marquilla = row_data.get(marq_col, "").strip() if marq_col else ""
+            tenedor = row_data.get(ten_col, "").strip() if ten_col else ""
             
             try:
-                days = int(float(row_data.get(days_col, '0'))) if days_col else 0
+                days_raw = int(float(row_data.get(days_col, '0'))) if days_col else 0
             except ValueError:
-                days = 0
+                days_raw = 0
                 
+            days = normalize_dias_facturacion(days_raw, init_date, end_date)
+
             try:
                 val = float(row_data.get(val_col, '0')) if val_col else 0.0
             except ValueError:
@@ -355,6 +477,7 @@ def parse_backup_jd(file_path: str) -> list[dict]:
             records.append({
                 "row_num": r_num,
                 "nombre_operador": normalize_name(row_data.get(op_col, '')) if op_col else "",
+                "nombre_tenedor": tenedor,
                 "descripcion_servicio": normalize_name(desc_val),
                 "fecha_inicio_servicio": init_serv,
                 "fecha_inicio_facturacion": init_date,
@@ -380,9 +503,9 @@ def parse_prefactura_detail(file_path: str) -> list[dict]:
     detail_rules = {
         "nombre_operador": ["nombre operador", "operador"],
         "tenedor": ["tenedor", "nombre tenedor"],
-        "descripcion_servicio": ["descripción servicio", "descripcion servicio", "servicio"],
+        "descripcion_servicio": ["descripcion servicio", "servicio"],
         "marquilla": ["marquilla"],
-        "total_55": ["55%"]
+        "total_55": ["total cop al 55", "total 55", "55", "total al 55"]
     }
 
     with zipfile.ZipFile(file_path) as xlsx:
@@ -445,4 +568,3 @@ def parse_prefactura_detail(file_path: str) -> list[dict]:
             })
 
     return details
-

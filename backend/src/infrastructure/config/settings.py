@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     # --- Database ---
     DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/teleco_db"
 
+    # --- Conciliation Engine ---
+    DECIMAL_TOLERANCE_COP: float = 1.00  # Umbral máximo para tolerancia de redondeo por decimales ($1.00 COP)
+
     # --- CORS ---
     ALLOWED_ORIGINS: list[str] = ["http://localhost:3000"]
 

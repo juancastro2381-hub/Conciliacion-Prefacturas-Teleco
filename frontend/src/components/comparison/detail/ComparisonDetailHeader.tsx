@@ -61,19 +61,19 @@ export function ComparisonDetailHeader({
       </div>
 
       <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-        {/* Botón único de Ejecutar Conciliación en el Header (cuando está listo) */}
-        {hasAllFiles && comparison.status !== ComparisonStatus.COMPLETADA && onRefresh && (
+        {/* Botón único de Ejecutar / Recalcular Conciliación en el Header (cuando los archivos están cargados) */}
+        {hasAllFiles && onRefresh && (
           <button
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs disabled:opacity-50 hover:scale-[1.01] active:scale-[0.99]"
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs disabled:opacity-50 hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
           >
             {isRefreshing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Play className="h-3.5 w-3.5 fill-current" />
             )}
-            Ejecutar Conciliación
+            {comparison.status === ComparisonStatus.COMPLETADA ? "Recalcular" : "Ejecutar Conciliación"}
           </button>
         )}
 
