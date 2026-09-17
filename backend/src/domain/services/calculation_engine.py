@@ -763,7 +763,7 @@ def calculate_conciliation_for_provider(
             absorbido_redondeo = True
             motivo_status = (
                 f"El delta real facturado (${diferencia_real:,.2f} COP) coincide con el delta del motor (${res_motor:,.2f} COP) "
-                f"bajo el umbral oficial de tolerancia por redondeo de centavos (≤ ${tolerance:,.2f} COP). "
+                f"bajo el umbral oficial de tolerancia por redondeo de centavos (<= ${tolerance:,.2f} COP). "
                 f"La diferencia residual de ${diferencia_absoluta:,.2f} COP corresponde a variaciones de centavos absorbidas como PASS."
             )
         else:

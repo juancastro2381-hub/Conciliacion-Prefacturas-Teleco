@@ -266,6 +266,17 @@ def resolve_file_path(p: str) -> Optional[str]:
     return None
 
 
+def sanitize_for_win1252(obj: Any) -> Any:
+    """Sanitiza strings y estructuras para compatibilidad con codificación WIN1252 de PostgreSQL."""
+    if isinstance(obj, str):
+        return obj.replace("≤", "<=").replace("≥", ">=")
+    elif isinstance(obj, dict):
+        return {k: sanitize_for_win1252(v) for k, v in obj.items()}
+    elif isinstance(obj, list):
+        return [sanitize_for_win1252(x) for x in obj]
+    return obj
+
+
 async def execute_phase8b_persistent_revalidation(
     session: AsyncSession, repo_root: Path
 ) -> dict:
@@ -462,8 +473,8 @@ async def execute_phase8b_persistent_revalidation(
             recalculated_financial_status=recalc_fin_status,
             has_financial_status_change=has_status_change,
             has_financial_difference=has_fin_diff,
-            recalculated_results=recalculated_results,
-            differences_versus_original=diffs_payload,
+            recalculated_results=sanitize_for_win1252(recalculated_results),
+            differences_versus_original=sanitize_for_win1252(diffs_payload),
             primary_root_cause=primary_cause,
             secondary_root_causes=sec_causes,
             revalidation_reason=reason,
