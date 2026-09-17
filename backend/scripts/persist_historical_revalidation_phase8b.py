@@ -249,6 +249,23 @@ def determine_root_cause(
     )
 
 
+def resolve_file_path(p: str) -> Optional[str]:
+    """Resuelve la ruta física en disco considerando distintos prefijos de ejecución."""
+    if not p:
+        return None
+    candidates = [
+        p,
+        p.replace("backend\\", "").replace("backend/", ""),
+        os.path.join("backend", p),
+        os.path.join("..", p),
+        os.path.abspath(p),
+    ]
+    for c in candidates:
+        if os.path.exists(c):
+            return os.path.abspath(c)
+    return None
+
+
 async def execute_phase8b_persistent_revalidation(
     session: AsyncSession, repo_root: Path
 ) -> dict:
@@ -308,8 +325,8 @@ async def execute_phase8b_persistent_revalidation(
         files = list(res_f.scalars().all())
 
         files_map = {f.file_type: f for f in files}
-        f_prev = files_map.get("PREFACTURA_ANTERIOR")
-        f_curr = files_map.get("PREFACTURA_ACTUAL")
+        f_prev = files_map.get("PREFACTURA_PREV") or files_map.get("PREFACTURA_ANTERIOR")
+        f_curr = files_map.get("PREFACTURA_CURR") or files_map.get("PREFACTURA_ACTUAL")
         f_back = files_map.get("BACKUP_JD")
 
         if not f_prev or not f_curr or not f_back:
@@ -317,12 +334,22 @@ async def execute_phase8b_persistent_revalidation(
                 f"Faltan archivos físicos para la comparación completada {comp.id}"
             )
 
+        prev_path = resolve_file_path(f_prev.file_path)
+        curr_path = resolve_file_path(f_curr.file_path)
+        back_path = resolve_file_path(f_back.file_path)
+
+        if not prev_path or not curr_path or not back_path:
+            raise FileNotFoundError(
+                f"No se pudieron resolver las rutas físicas en disco para {comp.id}: "
+                f"prev={f_prev.file_path}, curr={f_curr.file_path}, back={f_back.file_path}"
+            )
+
         # Parsear archivos en memoria
-        prev_summary = parse_prefactura_summary(f_prev.file_path)
-        curr_summary = parse_prefactura_summary(f_curr.file_path)
-        prev_details = parse_prefactura_detail(f_prev.file_path)
-        curr_details = parse_prefactura_detail(f_curr.file_path)
-        backup_records = parse_backup_jd(f_back.file_path)
+        prev_summary = parse_prefactura_summary(prev_path)
+        curr_summary = parse_prefactura_summary(curr_path)
+        prev_details = parse_prefactura_detail(prev_path)
+        curr_details = parse_prefactura_detail(curr_path)
+        backup_records = parse_backup_jd(back_path)
 
         # Resolver tasa anual de IPC si aplica
         allowed_rate = 0.0
@@ -357,10 +384,10 @@ async def execute_phase8b_persistent_revalidation(
                 "id": str(f.id),
                 "file_name": f.file_name,
                 "file_type": f.file_type,
-                "file_path": f.file_path,
+                "file_path": resolve_file_path(f.file_path) or f.file_path,
                 "file_size": f.file_size,
                 "storage_type": f.storage_type,
-                "checksum": compute_file_sha256(f.file_path),
+                "checksum": compute_file_sha256(resolve_file_path(f.file_path) or f.file_path),
             }
             for f in files
         ]

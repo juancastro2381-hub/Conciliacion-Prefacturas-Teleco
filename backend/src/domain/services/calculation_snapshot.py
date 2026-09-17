@@ -54,8 +54,8 @@ def compute_input_files_digest(files_snapshot: list[dict[str, Any]]) -> str:
         chk = f.get("sha256_checksum") or ""
         checksums_by_type[ftype] = chk
 
-    sha_prev = checksums_by_type.get("PREFACTURA_ANTERIOR", "")
-    sha_curr = checksums_by_type.get("PREFACTURA_ACTUAL", "")
+    sha_prev = checksums_by_type.get("PREFACTURA_PREV") or checksums_by_type.get("PREFACTURA_ANTERIOR", "")
+    sha_curr = checksums_by_type.get("PREFACTURA_CURR") or checksums_by_type.get("PREFACTURA_ACTUAL", "")
     sha_backup = checksums_by_type.get("BACKUP_JD", "")
 
     raw = f"{sha_prev}:{sha_curr}:{sha_backup}"
