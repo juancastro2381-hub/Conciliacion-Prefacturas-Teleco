@@ -13,6 +13,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     Numeric,
     String,
     UniqueConstraint,
@@ -23,6 +24,8 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.infrastructure.database.base import Base
+
+JSON_TYPE = JSONB().with_variant(JSON(), "sqlite")
 
 if TYPE_CHECKING:
     from src.infrastructure.database.models.comparison_model import ComparisonModel
@@ -112,7 +115,7 @@ class ComparisonRevalidationModel(Base):
         String(64), nullable=False
     )  # SHA-256 compuesto de los archivos de entrada
     files_snapshot: Mapped[Dict[str, Any]] = mapped_column(
-        JSONB, nullable=False
+        JSON_TYPE, nullable=False
     )  # Metadatos de cada archivo
 
     # --- 1. Separación Semántica: Estado del Ciclo de Vida ---
@@ -139,10 +142,10 @@ class ComparisonRevalidationModel(Base):
 
     # --- Evidencia Numérica Inmutable (NO es un motor secundario) ---
     recalculated_results: Mapped[Dict[str, Any]] = mapped_column(
-        JSONB, nullable=False
+        JSON_TYPE, nullable=False
     )
     differences_versus_original: Mapped[Dict[str, Any]] = mapped_column(
-        JSONB, nullable=False
+        JSON_TYPE, nullable=False
     )
 
     # --- Clasificación de Causa Raíz y Trazabilidad ---
@@ -150,7 +153,7 @@ class ComparisonRevalidationModel(Base):
         String(100), nullable=False
     )
     secondary_root_causes: Mapped[List[str]] = mapped_column(
-        JSONB, nullable=False, default=list
+        JSON_TYPE, nullable=False, default=list
     )
     revalidation_reason: Mapped[str] = mapped_column(
         String(255), nullable=False

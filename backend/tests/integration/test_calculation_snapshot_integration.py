@@ -18,7 +18,14 @@ from src.infrastructure.database.models.uploaded_file_model import UploadedFileM
 from src.application.use_cases.comparisons.calculate_comparison import CalculateComparisonUseCase
 from src.domain.services.calculation_snapshot import SYSTEM_ENGINE_VERSION, SYSTEM_RULES_MATRIX_VERSION
 
-DOCS_DIR = Path("Doc reales para referencia")
+def _find_docs_dir() -> Path:
+    p = Path.cwd()
+    for candidate in [p / "Doc reales para referencia", p.parent / "Doc reales para referencia", Path(__file__).resolve().parents[3] / "Doc reales para referencia", Path(__file__).resolve().parents[4] / "Doc reales para referencia"]:
+        if candidate.exists():
+            return candidate
+    return Path("Doc reales para referencia")
+
+DOCS_DIR = _find_docs_dir()
 CLARO_MARZO = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura marzo 2026.xlsx")
 CLARO_ABRIL = str(DOCS_DIR / "Claro Fijo - C&W Uso de Infraestructura abril 2026.xlsx")
 BACKUP_ABRIL = str(DOCS_DIR / "BackUp JD 20260430.xlsx")

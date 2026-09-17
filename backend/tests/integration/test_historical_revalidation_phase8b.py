@@ -29,6 +29,11 @@ from scripts.persist_historical_revalidation_phase8b import (
     extract_overall_financial_status,
     verify_clean_working_tree_and_get_build_id,
 )
+from typing import AsyncGenerator
+import pytest_asyncio
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+from src.infrastructure.config.settings import settings
+
 from src.domain.exceptions.revalidation_exceptions import (
     DirtyWorkingTreeError,
     ImmutableRevalidationRecordError,
@@ -40,6 +45,16 @@ from src.infrastructure.database.models.comparison_revalidation_model import (
 from src.infrastructure.repositories.comparison_revalidation_repository_impl import (
     ComparisonRevalidationRepositoryImpl,
 )
+
+
+@pytest_asyncio.fixture
+async def pg_session() -> AsyncGenerator[AsyncSession, None]:
+    """Sesión conectada a la base de datos PostgreSQL real (teleco_db)."""
+    engine = create_async_engine(settings.DATABASE_URL)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with session_factory() as session:
+        yield session
+    await engine.dispose()
 
 
 # ---------------------------------------------------------------------------
@@ -116,7 +131,7 @@ def test_preflight_captures_head_commit_sha_on_clean_tree(tmp_path):
 # Test 4: Foreign Key prevents cascade delete (ON DELETE RESTRICT)
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_foreign_key_prevents_cascade_delete(db_session: AsyncSession):
+async def test_foreign_key_prevents_cascade_delete(pg_session: AsyncSession):
     """
     Verifica que la clave foránea ON DELETE RESTRICT impida físicamente
     eliminar una comparación si posee registros en comparison_revalidations.
@@ -127,34 +142,34 @@ async def test_foreign_key_prevents_cascade_delete(db_session: AsyncSession):
         .join(ComparisonRevalidationModel, ComparisonRevalidationModel.comparison_id == ComparisonModel.id)
         .limit(1)
     )
-    res = await db_session.execute(stmt)
+    res = await pg_session.execute(stmt)
     comp = res.scalar_one_or_none()
 
     if comp:
         # Intentar eliminar directamente la fila en comparisons
         with pytest.raises(IntegrityError):
-            await db_session.execute(
+            await pg_session.execute(
                 delete(ComparisonModel).where(ComparisonModel.id == comp.id)
             )
-            await db_session.flush()
-        await db_session.rollback()
+            await pg_session.flush()
+        await pg_session.rollback()
 
 
 # ---------------------------------------------------------------------------
 # Test 5: Historical Immutability Guarantee
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_historical_immutability_guarantee(db_session: AsyncSession):
+async def test_historical_immutability_guarantee(pg_session: AsyncSession):
     """
     Verifica que existan exactamente 41 comparaciones y que ninguna haya
     sufrido mutaciones en sus columnas críticas de resultados o estado.
     """
-    res = await db_session.execute(select(func.count(ComparisonModel.id)))
+    res = await pg_session.execute(select(func.count(ComparisonModel.id)))
     total_comparisons = res.scalar()
     assert total_comparisons == 41
 
     # Todas las comparaciones completadas deben tener status 'COMPLETADA'
-    res_completed = await db_session.execute(
+    res_completed = await pg_session.execute(
         select(func.count(ComparisonModel.id)).where(ComparisonModel.status == "COMPLETADA")
     )
     assert res_completed.scalar() == 36
@@ -164,16 +179,16 @@ async def test_historical_immutability_guarantee(db_session: AsyncSession):
 # Test 6: Exact Revalidation Counts
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_exact_revalidation_counts(db_session: AsyncSession):
+async def test_exact_revalidation_counts(pg_session: AsyncSession):
     """
     Verifica que tras la ejecución de la Fase 8B existan exactamente 36 filas en comparison_revalidations.
     """
-    res = await db_session.execute(select(func.count(ComparisonRevalidationModel.id)))
+    res = await pg_session.execute(select(func.count(ComparisonRevalidationModel.id)))
     total_revals = res.scalar()
     assert total_revals == 36
 
     # 35 sin cambio de resultado financiero global, 1 con cambio (9212ee16)
-    res_changes = await db_session.execute(
+    res_changes = await pg_session.execute(
         select(func.count(ComparisonRevalidationModel.id)).where(
             ComparisonRevalidationModel.has_financial_status_change.is_(True)
         )
@@ -185,7 +200,7 @@ async def test_exact_revalidation_counts(db_session: AsyncSession):
 # Test 7: Case 9212ee16 Dual State
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_case_9212ee16_dual_state(db_session: AsyncSession):
+async def test_case_9212ee16_dual_state(pg_session: AsyncSession):
     """
     Verifica que para 9212ee16:
     - comparisons.results mantiene su resultado histórico 'FAIL'.
@@ -194,7 +209,7 @@ async def test_case_9212ee16_dual_state(db_session: AsyncSession):
     stmt_comp = select(ComparisonModel).where(
         ComparisonModel.id == uuid.UUID("9212ee16-713f-4332-ac6d-febb7f81621a")
     )
-    res_comp = await db_session.execute(stmt_comp)
+    res_comp = await pg_session.execute(stmt_comp)
     comp = res_comp.scalar_one_or_none()
     assert comp is not None
     assert comp.results["DATOS"]["status"] == "FAIL"
@@ -202,7 +217,7 @@ async def test_case_9212ee16_dual_state(db_session: AsyncSession):
     stmt_reval = select(ComparisonRevalidationModel).where(
         ComparisonRevalidationModel.comparison_id == comp.id
     )
-    res_reval = await db_session.execute(stmt_reval)
+    res_reval = await pg_session.execute(stmt_reval)
     reval = res_reval.scalar_one_or_none()
     assert reval is not None
     assert reval.original_financial_status == "FAIL"
@@ -215,14 +230,14 @@ async def test_case_9212ee16_dual_state(db_session: AsyncSession):
 # Test 8: Technical Idempotency
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_technical_idempotency(db_session: AsyncSession):
+async def test_technical_idempotency(pg_session: AsyncSession):
     """
     Verifica que insertar un registro con la misma tupla de procedencia
     (comparison_id, configuration_fingerprint, input_files_digest)
     sea rechazado por el índice único de unicidad técnica.
     """
     stmt = select(ComparisonRevalidationModel).limit(1)
-    res = await db_session.execute(stmt)
+    res = await pg_session.execute(stmt)
     existing = res.scalar_one_or_none()
     assert existing is not None
 
@@ -258,10 +273,10 @@ async def test_technical_idempotency(db_session: AsyncSession):
         provenance="IDEMPOTENCY_TEST",
     )
 
-    db_session.add(duplicate)
+    pg_session.add(duplicate)
     with pytest.raises(IntegrityError):
-        await db_session.flush()
-    await db_session.rollback()
+        await pg_session.flush()
+    await pg_session.rollback()
 
 
 # ---------------------------------------------------------------------------
@@ -280,3 +295,66 @@ async def test_revalidation_records_are_strictly_append_only_and_immutable(db_se
 
     with pytest.raises(ImmutableRevalidationRecordError):
         await repo.delete()
+
+
+# ---------------------------------------------------------------------------
+# Test 10: Atomic Future Pipeline
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_atomic_future_pipeline(pg_session: AsyncSession):
+    """
+    Simula una transacción atómica donde falla la inserción de la revalidación
+    y verifica que el rollback impida que la comparación quede inconsistente.
+    """
+    comp_id = uuid.uuid4()
+    dummy_comp = ComparisonModel(
+        id=comp_id,
+        name="Test Atomic Pipeline",
+        provider="CW",
+        month_previous=datetime(2026, 3, 1).date(),
+        month_current=datetime(2026, 4, 1).date(),
+        status="BORRADOR",
+        version=1,
+    )
+    pg_session.add(dummy_comp)
+    await pg_session.flush()
+
+    # Simular fallo en revalidación (violación de NOT NULL en primary_root_cause)
+    invalid_reval = ComparisonRevalidationModel(
+        id=uuid.uuid4(),
+        comparison_id=comp_id,
+        revalidation_number=1,
+        revalidated_at=datetime.now(timezone.utc),
+        engine_version="1.0.0",
+        engine_build_id="test",
+        rules_version="1.0.0",
+        parser_version="1.0.0",
+        commercial_calendar_version="1.0.0",
+        movement_contract_version="1.0.0",
+        tolerance_model_version="1.2.0",
+        tolerance_base_cop=1.00,
+        annual_ipc_rate=0.0,
+        configuration_fingerprint="fp_atomic",
+        input_files_digest="dig_atomic",
+        files_snapshot=[{"test": "val"}],
+        original_lifecycle_status="BORRADOR",
+        recalculated_lifecycle_status="COMPLETADA",
+        original_financial_status="PASS",
+        recalculated_financial_status="PASS",
+        primary_root_cause=None,
+        secondary_root_causes=[],
+        revalidation_reason="Atomic test probe",
+        provenance="TEST",
+    )
+    pg_session.add(invalid_reval)
+    with pytest.raises(Exception):
+        await pg_session.flush()
+
+    # Rollback de la transacción completa
+    await pg_session.rollback()
+
+    # Verificar que la comparación NO quedó persistida
+    res = await pg_session.execute(
+        select(ComparisonModel).where(ComparisonModel.id == comp_id)
+    )
+    assert res.scalar_one_or_none() is None

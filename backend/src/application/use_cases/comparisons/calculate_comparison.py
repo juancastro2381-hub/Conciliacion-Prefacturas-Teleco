@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.enums.provider_enum import ProviderEnum
@@ -353,38 +353,56 @@ class CalculateComparisonUseCase:
             input_digest = compute_input_files_digest(calc_snapshot.files_snapshot)
             build_id = getattr(settings, "ENGINE_BUILD_ID", "") or os.environ.get("ENGINE_BUILD_ID") or "AUTHORITATIVE_HEAD"
 
-            baseline_reval = ComparisonRevalidationModel(
-                id=uuid.uuid4(),
-                comparison_id=comp.id,
-                revalidation_number=1,
-                revalidated_at=datetime.now(timezone.utc),
-                engine_version=calc_snapshot.engine_version,
-                engine_build_id=build_id,
-                rules_version=calc_snapshot.rules_version,
-                parser_version=calc_snapshot.parser_version,
-                commercial_calendar_version=calc_snapshot.commercial_calendar_version,
-                movement_contract_version=calc_snapshot.movement_contract_version,
-                tolerance_model_version=calc_snapshot.tolerance_model_version,
-                tolerance_base_cop=calc_snapshot.decimal_tolerance_base,
-                annual_ipc_rate=allowed_rate,
-                annual_ipc_config_id=uuid.UUID(calc_snapshot.annual_ipc_config_id) if calc_snapshot.annual_ipc_config_id else None,
-                configuration_fingerprint=calc_snapshot.configuration_fingerprint,
-                input_files_digest=input_digest,
-                files_snapshot=calc_snapshot.files_snapshot,
-                original_lifecycle_status=comp.status,
-                recalculated_lifecycle_status="COMPLETADA",
-                original_financial_status=overall_fin,
-                recalculated_financial_status=overall_fin,
-                has_financial_status_change=False,
-                has_financial_difference=False,
-                recalculated_results=results_dict,
-                differences_versus_original={},
-                primary_root_cause="NO_DIFFERENCE",
-                secondary_root_causes=[],
-                revalidation_reason="Baseline revalidation record #1 for newly calculated comparison.",
-                provenance="CALCULATE_COMPARISON_PIPELINE",
+            existing_reval_res = await self.session.execute(
+                select(ComparisonRevalidationModel).where(
+                    ComparisonRevalidationModel.comparison_id == comp.id,
+                    ComparisonRevalidationModel.configuration_fingerprint == calc_snapshot.configuration_fingerprint,
+                    ComparisonRevalidationModel.input_files_digest == input_digest,
+                )
             )
-            self.session.add(baseline_reval)
+            existing_reval = existing_reval_res.scalars().first()
+
+            if not existing_reval:
+                max_seq_res = await self.session.execute(
+                    select(func.max(ComparisonRevalidationModel.revalidation_number)).where(
+                        ComparisonRevalidationModel.comparison_id == comp.id
+                    )
+                )
+                max_seq = max_seq_res.scalar() or 0
+                next_revalidation_number = int(max_seq) + 1
+
+                baseline_reval = ComparisonRevalidationModel(
+                    id=uuid.uuid4(),
+                    comparison_id=comp.id,
+                    revalidation_number=next_revalidation_number,
+                    revalidated_at=datetime.now(timezone.utc),
+                    engine_version=calc_snapshot.engine_version,
+                    engine_build_id=build_id,
+                    rules_version=calc_snapshot.rules_version,
+                    parser_version=calc_snapshot.parser_version,
+                    commercial_calendar_version=calc_snapshot.commercial_calendar_version,
+                    movement_contract_version=calc_snapshot.movement_contract_version,
+                    tolerance_model_version=calc_snapshot.tolerance_model_version,
+                    tolerance_base_cop=calc_snapshot.decimal_tolerance_base,
+                    annual_ipc_rate=allowed_rate,
+                    annual_ipc_config_id=uuid.UUID(calc_snapshot.annual_ipc_config_id) if calc_snapshot.annual_ipc_config_id else None,
+                    configuration_fingerprint=calc_snapshot.configuration_fingerprint,
+                    input_files_digest=input_digest,
+                    files_snapshot=calc_snapshot.files_snapshot,
+                    original_lifecycle_status=comp.status,
+                    recalculated_lifecycle_status="COMPLETADA",
+                    original_financial_status=overall_fin,
+                    recalculated_financial_status=overall_fin,
+                    has_financial_status_change=False,
+                    has_financial_difference=False,
+                    recalculated_results=results_dict,
+                    differences_versus_original={},
+                    primary_root_cause="NO_DIFFERENCE",
+                    secondary_root_causes=[],
+                    revalidation_reason=f"Baseline revalidation record #{next_revalidation_number} for newly calculated comparison.",
+                    provenance="CALCULATE_COMPARISON_PIPELINE",
+                )
+                self.session.add(baseline_reval)
 
             # 7. Registrar log de éxito con resumen de trazabilidad y fingerprint
             trace_summary = trace_report["validacion_flujo"]
