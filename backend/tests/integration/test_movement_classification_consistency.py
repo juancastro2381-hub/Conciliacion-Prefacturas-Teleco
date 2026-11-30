@@ -212,7 +212,7 @@ def test_movements_evidence_structure_and_distinction():
         
         for m in ev["records"]:
             assert m["source"] == "BACKUP_JD_CURRENT"
-            assert m["tipo_novedad"] in ("ACTIVACION", "CANCELACION")
+            assert m["tipo_novedad"] in ("ACTIVACION", "CANCELACION", "PARTIAL_PERIOD")
             assert m["mes_periodo"] in ("PREV", "CURR")
             assert m["dia_comercial"] >= 1 and m["dia_comercial"] <= 30
             assert m["valor_monetario"] >= 0.0

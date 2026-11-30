@@ -12,6 +12,13 @@ def classify_provider(description: str, operator_name: str) -> ProviderEnum | No
     desc_upper = normalize_name(description)
     op_upper = normalize_name(operator_name)
 
+    # Exclusión genérica y determinística de infraestructura móvil:
+    # Las prefacturas auditadas corresponden exclusivamente a infraestructura fija
+    # (CLARO_FIJO, MOVISTAR_FIJO, CW, UFINET). Los registros móviles (ej. CLARO MOVIL, MOVISTAR MOVIL)
+    # no deben ingresar a ningún proveedor fijo.
+    if "MOVIL" in desc_upper or "MOVIL" in op_upper:
+        return None
+
     # Si el nombre del operador contiene COLUMBUS o LIBERTY (las empresas dueñas de la infraestructura que factura),
     # ignoramos esa casilla para evitar falsas clasificaciones, confiando en la descripción del servicio.
     if "COLUMBUS" in op_upper or "LIBERTY" in op_upper:
@@ -131,7 +138,7 @@ class MovementRecord:
     """
     marquilla: str
     nombre_tenedor: str
-    tipo_novedad: str                # "ACTIVACION" | "CANCELACION"
+    tipo_novedad: str                # "ACTIVACION" | "CANCELACION" | "PARTIAL_PERIOD"
     fecha_original: datetime.date | None
     mes_periodo: str                 # "PREV" | "CURR"
     dia_original: int | None         # 1..31

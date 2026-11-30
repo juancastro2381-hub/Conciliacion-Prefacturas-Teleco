@@ -43,6 +43,22 @@ class TestClassifyProvider:
         assert classify_provider("SERVICIO DE DATOS", "COLUMBUS NETWORKS DE COLOMBIA S.A.S.") is None
         assert classify_provider("FIBRA OPTICA", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") is None
 
+    def test_mobile_infrastructure_isolation(self):
+        # Exclusión genérica y determinística de infraestructura móvil (Requisito 5.A)
+        assert classify_provider("CLARO MOVIL_FIBRA OPTICA", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") is None
+        assert classify_provider("CLARO MOVIL_FIBRA OPTICA", "COLUMBUS NETWORKS DE COLOMBIA S.A.S.") is None
+        assert classify_provider("MOVISTAR MOVIL_FIBRA OPTICA", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") is None
+        assert classify_provider("MOVISTAR MOVIL_FIBRA OPTICA", "COLUMBUS NETWORKS DE COLOMBIA S.A.S.") is None
+        assert classify_provider("FIBRA OPTICA", "CLARO MOVIL") is None
+        assert classify_provider("FIBRA OPTICA", "MOVISTAR MOVIL") is None
+
+        # Servicios fijos legítimos deben conservarse intactos
+        assert classify_provider("CLARO FIJO_DATOS", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") == ProviderEnum.CLARO_FIJO
+        assert classify_provider("SERVICIO DE FIBRA OPTICA_CL", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") == ProviderEnum.CLARO_FIJO
+        assert classify_provider("MOVISTAR_DATOS", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") == ProviderEnum.MOVISTAR_FIJO
+        assert classify_provider("UFINET_DATOS", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") == ProviderEnum.UFINET
+        assert classify_provider("LAZUS_DATOS", "LIBERTY NETWORKS DE COLOMBIA S.A.S.") == ProviderEnum.CW
+
 
 class TestClassifyNovedad:
     """Verifica que la clasificación de novedades maneje meses completos y prorrateos de forma correcta."""

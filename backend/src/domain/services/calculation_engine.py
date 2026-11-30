@@ -333,7 +333,7 @@ def calculate_conciliation_for_provider(
                 contra_prev = contraprestaciones_prev.get(infra, 0.0)
                 full_month_rate_prev = contra_prev * 0.55 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55)
 
-                if val_prev_55 < full_month_rate_prev - 100:
+                if 0.0 < val_prev_55 < full_month_rate_prev - 100:
                     if infra not in nov_prev_by_infra:
                         nov_prev_by_infra[infra] = []
 
@@ -347,7 +347,7 @@ def calculate_conciliation_for_provider(
 
                     if dia_prev_calc > 0:
                         r_classified = r.copy()
-                        r_classified["tipo_novedad"] = "ACTIVACION"
+                        r_classified["tipo_novedad"] = "PARTIAL_PERIOD"
                         r_classified["dia_inicio_prev"] = dia_prev_calc
                         nov_prev_by_infra[infra].append(r_classified)
 
@@ -497,12 +497,14 @@ def calculate_conciliation_for_provider(
             mq = rn["marquilla"]
             day_calc = rn.get("dia_inicio_prev", 1)
             val_calc = r55 * 1 * day_calc
+            m_tipo = rn.get("tipo_novedad", "ACTIVACION")
 
             i_activaciones.append({
                 "marquilla": mq,
                 "nombre_tenedor": rn.get("nombre_tenedor") or tenedor_by_marquilla.get(mq, "N/A"),
                 "dia": day_calc,
-                "valor": round(val_calc, 2)
+                "valor": round(val_calc, 2),
+                "tipo_novedad": m_tipo
             })
 
             init_f_prev = rn.get("fecha_inicio_facturacion")
@@ -511,7 +513,7 @@ def calculate_conciliation_for_provider(
             es_trans = bool(dia_orig is not None and dia_orig != comm_day)
 
             motivo, es_norm = format_commercial_calendar_motive(
-                tipo_novedad="ACTIVACION",
+                tipo_novedad=m_tipo,
                 dt=init_f_prev,
                 dia_orig=dia_orig,
                 comm_day=comm_day,
@@ -520,7 +522,7 @@ def calculate_conciliation_for_provider(
 
             evidence_records.append(CommercialCalendarNormalizationRecord(
                 marquilla=mq,
-                tipo_novedad="ACTIVACION",
+                tipo_novedad=m_tipo,
                 fecha_original=init_f_prev,
                 dia_original=dia_orig,
                 dia_comercial_resultante=comm_day,
@@ -791,10 +793,15 @@ def calculate_conciliation_for_provider(
             f_orig = orig_rec.get("fecha_inicio_facturacion") or orig_rec.get("fecha_inicio_servicio")
             d_orig = f_orig.day if f_orig else None
             comm_d = to_commercial_day(f_orig) if f_orig else act["dia"]
+            m_tipo = act.get("tipo_novedad") or orig_rec.get("tipo_novedad", "ACTIVACION")
+            if m_tipo == "PARTIAL_PERIOD":
+                motivo = f"Continuación de cobro parcial mes anterior por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
+            else:
+                motivo = f"Activación mes anterior liquidada por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
             m_rec = MovementRecord(
                 marquilla=act["marquilla"],
                 nombre_tenedor=act.get("nombre_tenedor") or tenedor_by_marquilla.get(act["marquilla"], "N/A"),
-                tipo_novedad="ACTIVACION",
+                tipo_novedad=m_tipo,
                 fecha_original=f_orig,
                 mes_periodo="PREV",
                 dia_original=d_orig,
@@ -805,7 +812,7 @@ def calculate_conciliation_for_provider(
                 dias_impactados=act["dia"],
                 source="BACKUP_JD_CURRENT",
                 contributes_to_calculation=True,
-                motivo_calculo=f"Activación mes anterior liquidada por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
+                motivo_calculo=motivo
             )
             movement_records.append(m_rec.to_dict())
 
@@ -932,8 +939,10 @@ def calculate_conciliation_for_provider(
             "movements_evidence": {
                 "total_evaluated": total_eval_infra,
                 "total_contributing": len(movement_records),
-                "activaciones_count": len(i_activaciones) + len(r_activaciones),
-                "cancelaciones_count": len(i_cancelaciones) + len(r_cancelaciones),
+                "activaciones_count": sum(1 for m in movement_records if m.get("tipo_novedad") == "ACTIVACION"),
+                "cancelaciones_count": sum(1 for m in movement_records if m.get("tipo_novedad") == "CANCELACION"),
+                "partial_period_count": sum(1 for m in movement_records if m.get("tipo_novedad") == "PARTIAL_PERIOD"),
+                "no_event_count": max(0, total_eval_infra - len(movement_records)),
                 "records": movement_records
             },
             "trace": trace.to_dict()

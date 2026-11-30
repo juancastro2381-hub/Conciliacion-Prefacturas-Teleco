@@ -522,3 +522,265 @@ def test_order_invariance_and_provider_generalization():
         assert res_fwd[k]["status"] == res_rev[k]["status"]
         assert res_fwd[k]["resultado_final"] == res_rev[k]["resultado_final"]
         assert res_fwd[k]["diferencia_absoluta"] == res_rev[k]["diferencia_absoluta"]
+
+
+# ---------------------------------------------------------------------------
+# TEST 10: Previous-period reconstruction guard requires billing evidence (Req 5.B)
+# ---------------------------------------------------------------------------
+def test_previous_period_reconstruction_guard_requires_billing_evidence():
+    """
+    Requisito 5.B:
+    Verifica que:
+    1. Un registro sin facturación previa (val_prev_55 == 0.0) NO manufacture una activación previa sintética.
+    2. Un registro con facturación previa parcial legítima (0.0 < val_prev_55 < full_month_rate_prev - 100)
+       reconstruya los días no facturados del mes previo y los clasifique como PARTIAL_PERIOD.
+    """
+    contra_rate = 300000.00
+    r55 = (contra_rate * 0.55) / 30.0  # 5500.0 COP/día
+
+    # Caso 1: val_prev_55 == 0.0
+    summary_zero = [{"infraestructura": "FIBRA OPTICA", "contraprestacion": contra_rate, "total_55": 0.0}]
+    curr_summary = [{"infraestructura": "FIBRA OPTICA", "contraprestacion": contra_rate, "total_55": round(r55 * 30, 2)}]
+    prev_details_zero = []  # Sin registro en prefactura anterior -> val_prev_55 == 0.0
+    curr_details = [{"marquilla": "MQ_ZERO_PREV", "descripcion_servicio": "CLARO FIJO_FIBRA OPTICA", "nombre_operador": "CLARO", "total_55": round(r55 * 30, 2)}]
+    backup_zero = [{
+        "marquilla": "MQ_ZERO_PREV",
+        "descripcion_servicio": "CLARO FIJO_FIBRA OPTICA",
+        "nombre_operador": "CLARO",
+        "fecha_inicio_servicio": datetime.date(2026, 7, 15),  # Mes anterior
+        "fecha_inicio_facturacion": datetime.date(2026, 8, 1),
+        "fecha_final_facturacion": datetime.date(2026, 8, 31),
+        "dias_facturacion": 30,
+        "novedad": "Vigente",
+        "valor_total_servicio": round(r55 * 30, 2)
+    }]
+
+    res_zero = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=summary_zero,
+        prefactura_curr_services=curr_summary,
+        prefactura_prev_details=prev_details_zero,
+        prefactura_curr_details=curr_details,
+        backup_records=backup_zero,
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    fo_zero = res_zero["FIBRA OPTICA"]
+    ev_zero = fo_zero["movements_evidence"]
+    assert ev_zero["total_contributing"] == 0, "No debe manufacturar activación cuando val_prev_55 == 0"
+    assert ev_zero["activaciones_count"] == 0
+    assert ev_zero["partial_period_count"] == 0
+    assert fo_zero["resultado_final"] == 0.0
+
+    # Caso 2: 0 < val_prev_55 < full_month_rate_prev - 100 (2 días facturados en julio = 11,000 COP)
+    val_prev_partial = round(r55 * 2, 2)
+    prev_summary_part = [{"infraestructura": "FIBRA OPTICA", "contraprestacion": contra_rate, "total_55": val_prev_partial}]
+    prev_details_part = [{"marquilla": "MQ_PARTIAL", "descripcion_servicio": "CLARO FIJO_FIBRA OPTICA", "nombre_operador": "CLARO", "total_55": val_prev_partial}]
+    curr_details_part = [{"marquilla": "MQ_PARTIAL", "descripcion_servicio": "CLARO FIJO_FIBRA OPTICA", "nombre_operador": "CLARO", "total_55": round(r55 * 30, 2)}]
+    backup_part = [{
+        "marquilla": "MQ_PARTIAL",
+        "descripcion_servicio": "CLARO FIJO_FIBRA OPTICA",
+        "nombre_operador": "CLARO",
+        "fecha_inicio_servicio": datetime.date(2026, 7, 28),
+        "fecha_inicio_facturacion": datetime.date(2026, 8, 1),
+        "fecha_final_facturacion": datetime.date(2026, 8, 31),
+        "dias_facturacion": 30,
+        "novedad": "Vigente",
+        "valor_total_servicio": round(r55 * 30, 2)
+    }]
+
+    res_part = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=prev_summary_part,
+        prefactura_curr_services=curr_summary,
+        prefactura_prev_details=prev_details_part,
+        prefactura_curr_details=curr_details_part,
+        backup_records=backup_part,
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    fo_part = res_part["FIBRA OPTICA"]
+    ev_part = fo_part["movements_evidence"]
+    assert ev_part["total_contributing"] == 1
+    assert ev_part["activaciones_count"] == 0
+    assert ev_part["partial_period_count"] == 1
+    assert ev_part["records"][0]["tipo_novedad"] == "PARTIAL_PERIOD"
+    assert ev_part["records"][0]["dias_impactados"] == 28
+    assert ev_part["records"][0]["valor_monetario"] == round(r55 * 28, 2)
+
+
+# ---------------------------------------------------------------------------
+# TEST 11: Exact Target Regression (Comparison d710088d, Req 5.C)
+# ---------------------------------------------------------------------------
+def test_target_comparison_claro_fijo_fibra_optica_exact_regression():
+    """
+    Requisito 5.C:
+    Regresión exacta para el caso objetivo:
+    Provider: CLARO_FIJO
+    Comparison: d710088d-b694-45ca-997e-f04a257662bb
+    Period: July 2026 -> August 2026
+    Infrastructure: FIBRA OPTICA
+
+    Métricas requeridas:
+    - 15 evaluados
+    - 1 contribuyente
+    - 0 activaciones
+    - 0 cancelaciones
+    - 1 PARTIAL_PERIOD
+    - 14 NO_EVENT
+    - Delta Motor = 233,036.01 COP
+    - Delta Real = 233,036.01 COP
+    - Difference = 0.00 COP
+    - Status = PASS
+    - R-004 <= 1.00 COP
+    """
+    target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088d-b694-45ca-997e-f04a257662bb"
+    if not target_dir.exists():
+        target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088b-b694-45ca-997e-f04a257662bb"
+
+    p_curr_path = target_dir / "PREFACTURA_CURR_Claro Fijo - C&W Uso de Infraestructura agosto 2026.xlsx"
+    p_prev_path = target_dir / "PREFACTURA_PREV_Claro Fijo - C&W Uso de Infraestructura julio 2026.xlsx"
+    b_jd_path = target_dir / "BACKUP_JD_Backup JD 20260831.xlsx"
+
+    p_curr_s = parse_prefactura_summary(str(p_curr_path))
+    p_prev_s = parse_prefactura_summary(str(p_prev_path))
+    p_curr_d = parse_prefactura_detail(str(p_curr_path))
+    p_prev_d = parse_prefactura_detail(str(p_prev_path))
+    b_jd = parse_backup_jd(str(b_jd_path))
+
+    res = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=p_prev_s,
+        prefactura_curr_services=p_curr_s,
+        prefactura_prev_details=p_prev_d,
+        prefactura_curr_details=p_curr_d,
+        backup_records=b_jd,
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    fo = res["FIBRA OPTICA"]
+    ev = fo["movements_evidence"]
+
+    assert ev["total_evaluated"] == 15
+    assert ev["total_contributing"] == 1
+    assert ev["activaciones_count"] == 0
+    assert ev["cancelaciones_count"] == 0
+    assert ev["partial_period_count"] == 1
+    assert ev["no_event_count"] == 14
+
+    rec = ev["records"][0]
+    assert rec["marquilla"] == "01FS37S01"
+    assert rec["tipo_novedad"] == "PARTIAL_PERIOD"
+    assert rec["dias_impactados"] == 28
+
+    assert round(fo["resultado_final"], 2) == 233036.01
+    assert round(fo["diferencia"], 2) == 233036.01
+    assert round(fo["diferencia_absoluta"], 2) == 0.00
+    assert fo["status"] == "PASS"
+    assert fo["tolerancia_aplicada"] <= 1.00
+
+
+# ---------------------------------------------------------------------------
+# TEST 12: Cross-service regression for Claro Fijo August 2026 (Req 5.D)
+# ---------------------------------------------------------------------------
+def test_claro_fijo_cross_service_regression_august_2026():
+    """
+    Requisito 5.D:
+    Verifica que todos los servicios de Claro Fijo (julio -> agosto 2026) permanezcan en PASS:
+    - DATOS
+    - VOZ
+    - MIXTO
+    - 42 UNIDADES DE RACK
+    - VIDEO
+    - INTERWAN
+    - PUERTO OPTICO
+    - FIBRA OPTICA
+    - FIBRA OPTICA TV
+    """
+    target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088d-b694-45ca-997e-f04a257662bb"
+    if not target_dir.exists():
+        target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088b-b694-45ca-997e-f04a257662bb"
+
+    p_curr_path = target_dir / "PREFACTURA_CURR_Claro Fijo - C&W Uso de Infraestructura agosto 2026.xlsx"
+    p_prev_path = target_dir / "PREFACTURA_PREV_Claro Fijo - C&W Uso de Infraestructura julio 2026.xlsx"
+    b_jd_path = target_dir / "BACKUP_JD_Backup JD 20260831.xlsx"
+
+    p_curr_s = parse_prefactura_summary(str(p_curr_path))
+    p_prev_s = parse_prefactura_summary(str(p_prev_path))
+    p_curr_d = parse_prefactura_detail(str(p_curr_path))
+    p_prev_d = parse_prefactura_detail(str(p_prev_path))
+    b_jd = parse_backup_jd(str(b_jd_path))
+
+    res = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=p_prev_s,
+        prefactura_curr_services=p_curr_s,
+        prefactura_prev_details=p_prev_d,
+        prefactura_curr_details=p_curr_d,
+        backup_records=b_jd,
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    required_services = [
+        "SERVICIO DE DATOS",
+        "SERVICIO DE VOZ",
+        "SERVICIO MIXTO (VOZ - DATOS)",
+        "42 UNIDADES DE RACK",
+        "SERVICIO DE VIDEO",
+        "SERVICIO DE INTERWAN",
+        "SERVICIO DE PUERTO OPTICO",
+        "FIBRA OPTICA",
+        "FIBRA OPTICA TV"
+    ]
+
+    for s in required_services:
+        assert s in res, f"Servicio {s} no encontrado en resultados"
+        assert res[s]["status"] == "PASS", f"Servicio {s} no pasó la conciliación: {res[s]}"
+        assert res[s]["diferencia_absoluta"] <= 1.00
+
+
+# ---------------------------------------------------------------------------
+# TEST 13: Determinism & Order Invariance on Target Comparison (Req 5.F)
+# ---------------------------------------------------------------------------
+def test_determinism_input_order_invariance_target_case():
+    """
+    Requisito 5.F:
+    El mismo input debe producir exactamente el mismo resultado y clasificación
+    de movimientos independientemente del orden de los registros de entrada.
+    """
+    target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088d-b694-45ca-997e-f04a257662bb"
+    if not target_dir.exists():
+        target_dir = Path(__file__).resolve().parent.parent.parent / "uploaded_files" / "d710088b-b694-45ca-997e-f04a257662bb"
+
+    p_curr_s = parse_prefactura_summary(str(target_dir / "PREFACTURA_CURR_Claro Fijo - C&W Uso de Infraestructura agosto 2026.xlsx"))
+    p_prev_s = parse_prefactura_summary(str(target_dir / "PREFACTURA_PREV_Claro Fijo - C&W Uso de Infraestructura julio 2026.xlsx"))
+    p_curr_d = parse_prefactura_detail(str(target_dir / "PREFACTURA_CURR_Claro Fijo - C&W Uso de Infraestructura agosto 2026.xlsx"))
+    p_prev_d = parse_prefactura_detail(str(target_dir / "PREFACTURA_PREV_Claro Fijo - C&W Uso de Infraestructura julio 2026.xlsx"))
+    b_jd = parse_backup_jd(str(target_dir / "BACKUP_JD_Backup JD 20260831.xlsx"))
+
+    res_fwd = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=p_prev_s,
+        prefactura_curr_services=p_curr_s,
+        prefactura_prev_details=p_prev_d,
+        prefactura_curr_details=p_curr_d,
+        backup_records=b_jd,
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    res_rev = calculate_conciliation_for_provider(
+        provider=ProviderEnum.CLARO_FIJO,
+        prefactura_prev_services=list(reversed(p_prev_s)),
+        prefactura_curr_services=list(reversed(p_curr_s)),
+        prefactura_prev_details=list(reversed(p_prev_d)),
+        prefactura_curr_details=list(reversed(p_curr_d)),
+        backup_records=list(reversed(b_jd)),
+        month_current=datetime.date(2026, 8, 31)
+    )
+
+    for infra in res_fwd:
+        assert res_fwd[infra]["status"] == res_rev[infra]["status"]
+        assert res_fwd[infra]["resultado_final"] == res_rev[infra]["resultado_final"]
+        assert res_fwd[infra]["diferencia_absoluta"] == res_rev[infra]["diferencia_absoluta"]
+        assert res_fwd[infra]["movements_evidence"]["total_evaluated"] == res_rev[infra]["movements_evidence"]["total_evaluated"]
+        assert res_fwd[infra]["movements_evidence"]["total_contributing"] == res_rev[infra]["movements_evidence"]["total_contributing"]

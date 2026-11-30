@@ -114,7 +114,7 @@ from dataclasses import dataclass, field
 class CommercialCalendarNormalizationRecord:
     """Registro semántico inmutable de normalización de días comerciales por novedad."""
     marquilla: str
-    tipo_novedad: str                # "ACTIVACION" | "CANCELACION"
+    tipo_novedad: str                # "ACTIVACION" | "CANCELACION" | "PARTIAL_PERIOD"
     fecha_original: datetime.date | None
     dia_original: int | None         # Ej: 28, 29, 31, 14
     dia_comercial_resultante: int    # 1..30
