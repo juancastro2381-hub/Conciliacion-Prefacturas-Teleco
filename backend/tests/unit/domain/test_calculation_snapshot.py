@@ -10,6 +10,7 @@ from src.domain.services.calculation_snapshot import (
     SYSTEM_ENGINE_VERSION,
     SYSTEM_PARSER_VERSION,
     SYSTEM_RULES_MATRIX_VERSION,
+    SYSTEM_KNOWLEDGE_REGISTRY_VERSION,
     SYSTEM_MOVEMENT_CONTRACT_VERSION,
     SYSTEM_COMMERCIAL_CALENDAR_VERSION,
     SYSTEM_TOLERANCE_MODEL_VERSION,
@@ -174,3 +175,49 @@ def test_legacy_comparison_snapshot_fallback():
     assert "_snapshot" not in legacy_results
     snapshot_data = legacy_results.get("_snapshot", {})
     assert snapshot_data.get("engine_version", "UNKNOWN — legacy comparison") == "UNKNOWN — legacy comparison"
+
+
+def test_engine_version_1_1_0_and_knowledge_registry_in_snapshot():
+    """Regresión: v1.1.0 expone la versión del motor y la versión de la base de conocimiento en snapshot y fingerprint."""
+    assert SYSTEM_ENGINE_VERSION == "1.1.0"
+    assert SYSTEM_KNOWLEDGE_REGISTRY_VERSION == "1.0.0"
+
+    snapshot = build_calculation_snapshot(
+        comparison_id="2ee409d2-6f3b-489c-8d9c-a492c3cf9592",
+        provider="CW",
+        previous_period="2026-07",
+        current_period="2026-08",
+        annual_ipc_rate=0.0,
+    )
+    assert snapshot.engine_version == "1.1.0"
+    assert snapshot.knowledge_registry_version == "1.0.0"
+    snap_dict = snapshot.to_dict()
+    assert snap_dict["engine_version"] == "1.1.0"
+    assert snap_dict["knowledge_registry_version"] == "1.0.0"
+
+    cfg_v1_0 = {
+        "engine_version": "1.0.0",
+        "rules_matrix_version": "1.0.0",
+        "rule_versions": {k: v["version"] for k, v in OFFICIAL_RULE_VERSIONS.items()},
+        "knowledge_registry_version": "1.0.0",
+        "parser_version": "1.0.0",
+        "movement_contract_version": "1.0.0",
+        "commercial_calendar_version": "1.0.0",
+        "commercial_days_per_month": 30,
+        "annual_ipc_rate": 0.0,
+        "decimal_tolerance_base": 1.0,
+        "rounding_scale": 0.005,
+        "tolerance_model_version": "1.2.0",
+        "provider": "CW",
+        "previous_period": "2026-07",
+        "current_period": "2026-08",
+    }
+    cfg_v1_1 = dict(cfg_v1_0, engine_version="1.1.0")
+    cfg_kb_v1_1 = dict(cfg_v1_1, knowledge_registry_version="1.1.0")
+
+    fp_v1_0 = compute_configuration_fingerprint(cfg_v1_0)
+    fp_v1_1 = compute_configuration_fingerprint(cfg_v1_1)
+    fp_kb_v1_1 = compute_configuration_fingerprint(cfg_kb_v1_1)
+
+    assert fp_v1_0 != fp_v1_1, "Bump de engine_version debe modificar el configuration_fingerprint"
+    assert fp_v1_1 != fp_kb_v1_1, "Cambio en knowledge_registry_version debe modificar el configuration_fingerprint"

@@ -161,18 +161,40 @@ async def test_foreign_key_prevents_cascade_delete(pg_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_historical_immutability_guarantee(pg_session: AsyncSession):
     """
-    Verifica que existan exactamente 41 comparaciones y que ninguna haya
-    sufrido mutaciones en sus columnas críticas de resultados o estado.
+    Verifica que las 36 comparaciones históricas certificadas en la Fase 8B
+    mantengan intacto su estado 'COMPLETADA' y sus resultados, y que toda
+    comparación completada posea al menos un registro de revalidación.
     """
-    res = await pg_session.execute(select(func.count(ComparisonModel.id)))
-    total_comparisons = res.scalar()
-    assert total_comparisons == 41
+    res_total = await pg_session.execute(select(func.count(ComparisonModel.id)))
+    total_comparisons = res_total.scalar()
 
-    # Todas las comparaciones completadas deben tener status 'COMPLETADA'
     res_completed = await pg_session.execute(
         select(func.count(ComparisonModel.id)).where(ComparisonModel.status == "COMPLETADA")
     )
-    assert res_completed.scalar() == 36
+    completed_count = res_completed.scalar()
+
+    # Todas las 36 comparaciones de la cohorte Fase 8B siguen completadas y con results no nulos
+    res_phase8b_completed = await pg_session.execute(
+        select(func.count(func.distinct(ComparisonModel.id)))
+        .join(
+            ComparisonRevalidationModel,
+            ComparisonRevalidationModel.comparison_id == ComparisonModel.id,
+        )
+        .where(
+            ComparisonRevalidationModel.provenance == "AUTHORITATIVE_SHADOW_PIPELINE",
+            ComparisonModel.status == "COMPLETADA",
+            ComparisonModel.results.is_not(None),
+        )
+    )
+    assert res_phase8b_completed.scalar() == 36
+
+    # Toda comparación completada en BD cuenta con trazabilidad de revalidación
+    res_distinct_reval = await pg_session.execute(
+        select(func.count(func.distinct(ComparisonRevalidationModel.comparison_id)))
+    )
+    assert completed_count >= 36
+    assert total_comparisons >= completed_count
+    assert res_distinct_reval.scalar() == completed_count
 
 
 # ---------------------------------------------------------------------------
@@ -181,19 +203,34 @@ async def test_historical_immutability_guarantee(pg_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_exact_revalidation_counts(pg_session: AsyncSession):
     """
-    Verifica que tras la ejecución de la Fase 8B existan exactamente 36 filas en comparison_revalidations.
+    Verifica que la cohorte autoritativa de Fase 8B (provenance='AUTHORITATIVE_SHADOW_PIPELINE')
+    conserve exactamente 36 registros (35 sin cambio de estado global, 1 con cambio: 9212ee16),
+    sin depender de conteos mutables de comparaciones cargadas posteriormente.
     """
-    res = await pg_session.execute(select(func.count(ComparisonRevalidationModel.id)))
-    total_revals = res.scalar()
-    assert total_revals == 36
+    res_backfill = await pg_session.execute(
+        select(func.count(ComparisonRevalidationModel.id)).where(
+            ComparisonRevalidationModel.provenance == "AUTHORITATIVE_SHADOW_PIPELINE"
+        )
+    )
+    assert res_backfill.scalar() == 36
 
     # 35 sin cambio de resultado financiero global, 1 con cambio (9212ee16)
     res_changes = await pg_session.execute(
         select(func.count(ComparisonRevalidationModel.id)).where(
-            ComparisonRevalidationModel.has_financial_status_change.is_(True)
+            ComparisonRevalidationModel.provenance == "AUTHORITATIVE_SHADOW_PIPELINE",
+            ComparisonRevalidationModel.has_financial_status_change.is_(True),
         )
     )
     assert res_changes.scalar() == 1
+
+    # Todos los registros posteriores de pipeline mantienen revalidation_number >= 1
+    res_min_num = await pg_session.execute(
+        select(func.min(ComparisonRevalidationModel.revalidation_number))
+    )
+    assert (res_min_num.scalar() or 0) >= 1
+
+    res_total = await pg_session.execute(select(func.count(ComparisonRevalidationModel.id)))
+    assert res_total.scalar() >= 36
 
 
 # ---------------------------------------------------------------------------
@@ -358,3 +395,81 @@ async def test_atomic_future_pipeline(pg_session: AsyncSession):
         select(ComparisonModel).where(ComparisonModel.id == comp_id)
     )
     assert res.scalar_one_or_none() is None
+
+
+# ---------------------------------------------------------------------------
+# Test 11: Isolated In-Memory Revalidation Immutability (Zero Production DB Dependency)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_isolated_revalidation_preserves_original_comparison_immutability(
+    db_session: AsyncSession,
+):
+    """
+    Prueba determinística en sesión aislada en memoria (sin dependencia de BD productiva):
+    Agregar un registro append-only en comparison_revalidations preserva intactos
+    comparisons.results y comparisons.status originales.
+    """
+    comp_id = uuid.uuid4()
+    orig_results = {"MIXTO": {"status": "FAIL", "diferencia": 41351.64, "resultado_final": -41351.64}}
+    comp = ComparisonModel(
+        id=comp_id,
+        name="Isolated Revalidation Immutability Test",
+        provider="CW",
+        month_previous=datetime(2026, 7, 1).date(),
+        month_current=datetime(2026, 8, 1).date(),
+        status="COMPLETADA",
+        results=orig_results,
+        version=1,
+        is_deleted=False,
+    )
+    db_session.add(comp)
+    await db_session.flush()
+
+    reval = ComparisonRevalidationModel(
+        id=uuid.uuid4(),
+        comparison_id=comp_id,
+        revalidation_number=1,
+        revalidated_at=datetime.now(timezone.utc),
+        engine_version="1.0.0",
+        engine_build_id="isolated_test_sha",
+        rules_version="1.0.0",
+        parser_version="1.0.0",
+        commercial_calendar_version="1.0.0",
+        movement_contract_version="1.0.0",
+        tolerance_model_version="1.2.0",
+        tolerance_base_cop=1.00,
+        annual_ipc_rate=0.0,
+        configuration_fingerprint="fp_isolated_1",
+        input_files_digest="dig_isolated_1",
+        files_snapshot=[{"file_type": "BACKUP_JD", "sha256_checksum": "abc"}],
+        original_lifecycle_status="COMPLETADA",
+        recalculated_lifecycle_status="COMPLETADA",
+        original_financial_status="FAIL",
+        recalculated_financial_status="PASS",
+        has_financial_status_change=True,
+        has_financial_difference=True,
+        recalculated_results={"MIXTO": {"status": "PASS", "diferencia": 41351.64, "resultado_final": 41351.65}},
+        differences_versus_original={"MIXTO": {"delta_diff_cop": 82703.29}},
+        primary_root_cause="BILLING_START_DATE_SEMANTICS",
+        secondary_root_causes=[],
+        revalidation_reason="Isolated immutability test",
+        provenance="ISOLATED_TEST",
+    )
+    db_session.add(reval)
+    await db_session.commit()
+
+    # Re-consultar ambas filas tras commit
+    persisted_comp = (
+        await db_session.execute(select(ComparisonModel).where(ComparisonModel.id == comp_id))
+    ).scalar_one()
+    persisted_reval = (
+        await db_session.execute(
+            select(ComparisonRevalidationModel).where(ComparisonRevalidationModel.comparison_id == comp_id)
+        )
+    ).scalar_one()
+
+    assert persisted_comp.status == "COMPLETADA"
+    assert persisted_comp.results == orig_results
+    assert persisted_reval.original_financial_status == "FAIL"
+    assert persisted_reval.recalculated_financial_status == "PASS"
+    assert persisted_reval.recalculated_results["MIXTO"]["status"] == "PASS"

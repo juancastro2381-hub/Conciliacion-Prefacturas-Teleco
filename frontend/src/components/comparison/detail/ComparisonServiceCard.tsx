@@ -192,7 +192,11 @@ export function ComparisonServiceCard({
   const cancsAbr = val.abril?.cancelaciones || [];
   const totalMovements = actsMar.length + cancsMar.length + actsAbr.length + cancsAbr.length;
 
-  const diffAbs = Math.abs((val.resultado_final || 0) - (val.diferencia || 0));
+  // Residual oficial calculado por el backend: abs(delta_motor - diferencia_real). Sin lógica PASS/FAIL en frontend.
+  const diffAbs =
+    typeof val.diferencia_absoluta === "number"
+      ? val.diferencia_absoluta
+      : Math.abs((val.resultado_final || 0) - (val.diferencia || 0));
   const isPass = val.status === "PASS";
 
   return (
@@ -580,19 +584,24 @@ export function ComparisonServiceCard({
                 <span className="font-mono font-bold text-foreground text-body-sm tabular-nums">{formatCurrency(val.diferencia)}</span>
               </div>
               <div className="p-2 rounded bg-background border border-border/40">
-                <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Delta Justificado Motor</span>
+                <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Delta Motor Calculado</span>
                 <span className="font-mono font-bold text-primary text-body-sm tabular-nums">{formatCurrency(val.resultado_final)}</span>
               </div>
               <div className="p-2 rounded bg-background border border-border/40">
-                <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Diferencia Neta</span>
-                <span className={`font-mono font-bold text-body-sm tabular-nums ${diffAbs <= 0.05 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Diferencia no justificada</span>
+                <span className={`font-mono font-bold text-body-sm tabular-nums ${isPass ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
                   {formatCurrency(diffAbs)}
                 </span>
               </div>
             </div>
 
             {/* Verdict Explanation */}
-            <div className="text-[11px] leading-relaxed pt-1">
+            <div className="text-[11px] leading-relaxed pt-1 space-y-1.5">
+              <p className={`font-semibold ${isPass ? "text-emerald-700 dark:text-emerald-300" : "text-rose-700 dark:text-rose-300"}`}>
+                {isPass
+                  ? "Conciliación correcta. Las variaciones de la prefactura están justificadas por los movimientos auditados."
+                  : "Discrepancia monetaria no justificada. La diferencia supera la tolerancia oficial de $1.00 COP."}
+              </p>
               {val.motivo_status ? (
                 <p className={isPass ? "text-muted-foreground" : "text-rose-700 dark:text-rose-300 bg-rose-500/10 p-2.5 rounded-lg border border-rose-500/20 font-medium"}>
                   {val.motivo_status}

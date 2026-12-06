@@ -15,6 +15,36 @@ from src.infrastructure.database.models.comparison_model import ComparisonModel
 
 logger = logging.getLogger(__name__)
 
+_SPANISH_MONTHS = {
+    1: "Enero",
+    2: "Febrero",
+    3: "Marzo",
+    4: "Abril",
+    5: "Mayo",
+    6: "Junio",
+    7: "Julio",
+    8: "Agosto",
+    9: "Septiembre",
+    10: "Octubre",
+    11: "Noviembre",
+    12: "Diciembre",
+}
+
+
+def _format_spanish_month(dt_val, fallback: str = "Desconocido") -> str:
+    """Devuelve el nombre del mes en español a partir de una fecha o cadena ISO."""
+    if dt_val is None:
+        return fallback
+    if hasattr(dt_val, "month"):
+        return _SPANISH_MONTHS.get(int(dt_val.month), fallback)
+    if isinstance(dt_val, str):
+        try:
+            month_num = int(dt_val.strip()[:7].split("-")[1])
+            return _SPANISH_MONTHS.get(month_num, fallback)
+        except (IndexError, ValueError):
+            return fallback
+    return fallback
+
 
 class ExportConciliationUseCase:
     """Caso de uso para generar el archivo Excel oficial basado en los resultados del motor."""
@@ -125,14 +155,17 @@ class ExportConciliationUseCase:
         # 6. Bloque de Novedades (Dejar 3 filas vacías)
         nov_start_row = current_row + 3
 
-        # Encabezados Marzo (Mes Anterior)
-        ws.cell(row=nov_start_row, column=2, value="Mes Anterior (Marzo)").font = font_bold
+        prev_month_name = _format_spanish_month(getattr(comp, "month_previous", None), "Anterior")
+        curr_month_name = _format_spanish_month(getattr(comp, "month_current", None), "Actual")
+
+        # Encabezados Mes Anterior
+        ws.cell(row=nov_start_row, column=2, value=f"Mes Anterior ({prev_month_name})").font = font_bold
         ws.merge_cells(start_row=nov_start_row, start_column=2, end_row=nov_start_row, end_column=9)
         ws.cell(row=nov_start_row, column=2).alignment = Alignment(horizontal="center")
         ws.cell(row=nov_start_row, column=2).fill = fill_sub_header
 
-        # Encabezados Abril (Mes Actual)
-        ws.cell(row=nov_start_row, column=11, value="Mes Actual (Abril)").font = font_bold
+        # Encabezados Mes Actual
+        ws.cell(row=nov_start_row, column=11, value=f"Mes Actual ({curr_month_name})").font = font_bold
         ws.merge_cells(start_row=nov_start_row, start_column=11, end_row=nov_start_row, end_column=18)
         ws.cell(row=nov_start_row, column=11).alignment = Alignment(horizontal="center")
         ws.cell(row=nov_start_row, column=11).fill = fill_sub_header

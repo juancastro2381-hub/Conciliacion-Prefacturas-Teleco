@@ -11,12 +11,15 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 
+from src.domain.services.reconciliation_knowledge import KNOWLEDGE_REGISTRY_VERSION
+
 # =====================================================================
 #  Versiones Autoritativas del Sistema (Fase 5)
 # =====================================================================
-SYSTEM_ENGINE_VERSION = "1.0.0"
+SYSTEM_ENGINE_VERSION = "1.1.0"
 SYSTEM_PARSER_VERSION = "1.0.0"
 SYSTEM_RULES_MATRIX_VERSION = "1.0.0"
+SYSTEM_KNOWLEDGE_REGISTRY_VERSION = KNOWLEDGE_REGISTRY_VERSION
 SYSTEM_MOVEMENT_CONTRACT_VERSION = "1.0.0"
 SYSTEM_COMMERCIAL_CALENDAR_VERSION = "1.0.0"
 SYSTEM_TOLERANCE_MODEL_VERSION = "1.2.0"
@@ -78,6 +81,7 @@ def compute_configuration_fingerprint(config_dict: dict[str, Any]) -> str:
         "engine_version",
         "rules_matrix_version",
         "rule_versions",
+        "knowledge_registry_version",
         "parser_version",
         "movement_contract_version",
         "commercial_calendar_version",
@@ -145,6 +149,7 @@ class CalculationSnapshot:
     files_snapshot: list[dict[str, Any]]
     configuration_fingerprint: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    knowledge_registry_version: str = SYSTEM_KNOWLEDGE_REGISTRY_VERSION
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -168,6 +173,7 @@ class CalculationSnapshot:
             "current_period": self.current_period,
             "files_snapshot": self.files_snapshot,
             "configuration_fingerprint": self.configuration_fingerprint,
+            "knowledge_registry_version": self.knowledge_registry_version,
             "metadata": self.metadata
         }
 
@@ -209,6 +215,7 @@ def build_calculation_snapshot(
         "engine_version": SYSTEM_ENGINE_VERSION,
         "rules_matrix_version": SYSTEM_RULES_MATRIX_VERSION,
         "rule_versions": {k: v["version"] for k, v in OFFICIAL_RULE_VERSIONS.items()},
+        "knowledge_registry_version": SYSTEM_KNOWLEDGE_REGISTRY_VERSION,
         "parser_version": SYSTEM_PARSER_VERSION,
         "movement_contract_version": SYSTEM_MOVEMENT_CONTRACT_VERSION,
         "commercial_calendar_version": SYSTEM_COMMERCIAL_CALENDAR_VERSION,
@@ -245,5 +252,6 @@ def build_calculation_snapshot(
         current_period=str(current_period),
         files_snapshot=files_snap_list,
         configuration_fingerprint=fingerprint,
+        knowledge_registry_version=SYSTEM_KNOWLEDGE_REGISTRY_VERSION,
         metadata=extra_metadata or {}
     )

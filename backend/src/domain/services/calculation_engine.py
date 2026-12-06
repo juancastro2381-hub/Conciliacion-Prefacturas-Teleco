@@ -19,6 +19,13 @@ from src.domain.services.commercial_calendar import (
     format_commercial_calendar_motive
 )
 from src.domain.services.rule_engine import default_rule_engine, RuleContext, CalculationTrace
+from src.domain.services.reconciliation_knowledge import (
+    BillingCommencementDecision,
+    HumanReviewFlag,
+    KNOWLEDGE_REGISTRY_VERSION,
+    _coerce_date,
+    evaluate_billing_commencement_rule,
+)
 
 
 def map_infrastructure_type(provider: ProviderEnum, backup_desc: str) -> str:
@@ -142,6 +149,42 @@ def get_defined_services_for_provider(provider: ProviderEnum) -> list[str]:
     return []
 
 
+def resolve_previous_period_reconstruction(
+    present_in_prev_prefactura: bool,
+    val_prev_55: float,
+    val_curr_55: float,
+    full_month_rate_prev: float,
+    r55_prev: float,
+    init_serv: datetime.date,
+    init_fact: datetime.date | None = None,
+    month_current: datetime.date | None = None,
+) -> BillingCommencementDecision:
+    """
+    Step 4 — Evalúa de forma pura la relación entre fecha_inicio_servicio,
+    fecha_inicio_facturacion y la evidencia de prefacturas previa/actual delegando
+    al registro determinístico de conocimiento (reconciliation_knowledge.py).
+    """
+    ref_month = month_current
+    if ref_month is None:
+        # Fallback determinístico al mes siguiente a init_serv si no se pasa month_current
+        init_d = _coerce_date(init_serv)
+        assert init_d is not None
+        next_m = init_d.month + 1 if init_d.month < 12 else 1
+        next_y = init_d.year if init_d.month < 12 else init_d.year + 1
+        ref_month = datetime.date(next_y, next_m, 1)
+
+    return evaluate_billing_commencement_rule(
+        present_in_prev_prefactura=present_in_prev_prefactura,
+        val_prev_55=val_prev_55,
+        val_curr_55=val_curr_55,
+        full_month_rate_prev=full_month_rate_prev,
+        r55_prev=r55_prev,
+        init_serv=init_serv,
+        init_fact=init_fact,
+        month_current=ref_month,
+    )
+
+
 def calculate_conciliation_for_provider(
     provider: ProviderEnum,
     prefactura_prev_services: list[dict],
@@ -209,11 +252,40 @@ def calculate_conciliation_for_provider(
 
     nov_curr_by_infra = {}  # infra -> list of records
     reconstructed_prev_activations = {}  # infra -> list of records
-    
+    human_review_flags_by_infra: dict[str, list[dict]] = {}
+    kb_applied_by_infra: dict[str, list[dict]] = {}
+    flagged_contradictory_keys: set[tuple[str, str]] = set()
+
     for r in provider_records:
-        novedades_list = classify_novedades(r)
         infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
         key = (r["marquilla"], infra)
+
+        raw_serv_s3 = _coerce_date(r.get("fecha_inicio_servicio"))
+        raw_fact_s3 = _coerce_date(r.get("fecha_inicio_facturacion"))
+        if raw_serv_s3 is not None and raw_fact_s3 is not None and raw_fact_s3 < raw_serv_s3:
+            if key not in flagged_contradictory_keys:
+                flagged_contradictory_keys.add(key)
+                human_review_flags_by_infra.setdefault(infra, []).append(
+                    HumanReviewFlag(
+                        marquilla=r["marquilla"],
+                        infraestructura=infra,
+                        rule_id="KB-R-004",
+                        rule_version="1.0.0",
+                        review_reason=(
+                            f"Fechas contradictorias en BackUp JD: fecha_inicio_facturacion ({raw_fact_s3}) "
+                            f"precede a fecha_inicio_servicio ({raw_serv_s3})."
+                        ),
+                        source_evidence={
+                            "fecha_inicio_servicio": str(raw_serv_s3),
+                            "fecha_inicio_facturacion": str(raw_fact_s3),
+                            "val_prev_55": round(prev_details_map.get(key, 0.0), 2),
+                            "val_curr_55": round(curr_details_map.get(key, 0.0), 2),
+                        },
+                    ).to_dict()
+                )
+            continue
+
+        novedades_list = classify_novedades(r)
 
         for tipo_nov in novedades_list:
             if tipo_nov in ("ACTIVACION", "CANCELACION"):
@@ -317,10 +389,11 @@ def calculate_conciliation_for_provider(
                 r_classified["tipo_novedad"] = tipo_nov
                 nov_curr_by_infra[infra].append(r_classified)
 
-    # 4. Clasificar los registros del mes anterior - ACTIVACIONES
+    # 4. Clasificar los registros del mes anterior / transición de inicio de facturación
     nov_prev_by_infra = {}
     for r in provider_records:
-        init_serv: datetime.date = r.get("fecha_inicio_servicio")
+        init_serv = _coerce_date(r.get("fecha_inicio_servicio"))
+        init_fact = _coerce_date(r.get("fecha_inicio_facturacion"))
 
         if init_serv:
             is_prev_month = (init_serv.year == month_current.year and init_serv.month == month_current.month - 1)
@@ -329,27 +402,80 @@ def calculate_conciliation_for_provider(
 
             if is_prev_month:
                 infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
-                val_prev_55 = prev_details_map.get((r["marquilla"], infra), 0.0)
+                prev_key = (r["marquilla"], infra)
+                if prev_key in flagged_contradictory_keys:
+                    continue
+
                 contra_prev = contraprestaciones_prev.get(infra, 0.0)
                 full_month_rate_prev = contra_prev * 0.55 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55)
+                r55_prev_step4 = (contra_prev * 0.55) / 30.0 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55) / 30.0
 
-                if 0.0 < val_prev_55 < full_month_rate_prev - 100:
-                    if infra not in nov_prev_by_infra:
-                        nov_prev_by_infra[infra] = []
+                decision = resolve_previous_period_reconstruction(
+                    present_in_prev_prefactura=prev_key in prev_details_map,
+                    val_prev_55=prev_details_map.get(prev_key, 0.0),
+                    val_curr_55=curr_details_map.get(prev_key, 0.0),
+                    full_month_rate_prev=full_month_rate_prev,
+                    r55_prev=r55_prev_step4,
+                    init_serv=init_serv,
+                    init_fact=init_fact,
+                    month_current=month_current,
+                )
 
-                    # Cálculo exacto de días no facturados en el mes previo a partir de los días facturados consolidados
-                    r55_prev_step4 = (contra_prev * 0.55) / 30.0 if contra_prev > 0 else (contraprestaciones.get(infra, 0.0) * 0.55) / 30.0
-                    if val_prev_55 > 0 and r55_prev_step4 > 0:
-                        days_billed_prev = int(round(val_prev_55 / r55_prev_step4, 4))
-                        dia_prev_calc = max(0, 30 - days_billed_prev)
-                    else:
-                        dia_prev_calc = to_commercial_day(init_serv)
+                if decision.action == "APPLY_MOVEMENT":
+                    kb_applied_by_infra.setdefault(infra, []).append({
+                        "marquilla": r["marquilla"],
+                        "rule_id": decision.rule_id,
+                        "rule_version": decision.rule_version,
+                        "case_id": decision.case_id,
+                        "target_period": decision.target_period,
+                        "tipo_novedad": decision.tipo_novedad,
+                        "dias_impactados": decision.dias_impactados,
+                        "explanation": decision.explanation,
+                        "source_evidence": decision.source_evidence,
+                    })
 
-                    if dia_prev_calc > 0:
+                    if decision.target_period == "PREV":
+                        if infra not in nov_prev_by_infra:
+                            nov_prev_by_infra[infra] = []
                         r_classified = r.copy()
-                        r_classified["tipo_novedad"] = "PARTIAL_PERIOD"
-                        r_classified["dia_inicio_prev"] = dia_prev_calc
+                        r_classified["tipo_novedad"] = decision.tipo_novedad
+                        r_classified["dia_inicio_prev"] = decision.dias_impactados
+                        r_classified["kb_rule_id"] = decision.rule_id
+                        r_classified["kb_rule_version"] = decision.rule_version
+                        r_classified["kb_case_id"] = decision.case_id
                         nov_prev_by_infra[infra].append(r_classified)
+
+                    elif decision.target_period == "CURR":
+                        if infra not in nov_curr_by_infra:
+                            nov_curr_by_infra[infra] = []
+                        already_curr_act = any(
+                            x.get("marquilla") == r["marquilla"] and x.get("tipo_novedad") == "ACTIVACION"
+                            for x in nov_curr_by_infra[infra]
+                        )
+                        if not already_curr_act:
+                            r_classified = r.copy()
+                            r_classified["tipo_novedad"] = "ACTIVACION"
+                            r_classified["dias_calculados"] = decision.dias_impactados
+                            r_classified["motivo_calculo"] = (
+                                f"Activación facturable mes actual (inicio servicio {init_serv}, "
+                                f"inicio facturación {init_fact}) liquidada por {decision.dias_impactados} días activos."
+                            )
+                            r_classified["kb_rule_id"] = decision.rule_id
+                            r_classified["kb_rule_version"] = decision.rule_version
+                            r_classified["kb_case_id"] = decision.case_id
+                            nov_curr_by_infra[infra].append(r_classified)
+
+                elif decision.action == "FLAG_HUMAN_REVIEW":
+                    human_review_flags_by_infra.setdefault(infra, []).append(
+                        HumanReviewFlag(
+                            marquilla=r["marquilla"],
+                            infraestructura=infra,
+                            rule_id=decision.rule_id or "KB-R-004",
+                            rule_version=decision.rule_version or "1.0.0",
+                            review_reason=decision.review_reason or decision.explanation,
+                            source_evidence=decision.source_evidence,
+                        ).to_dict()
+                    )
 
     # Inyectar las activaciones previas reconstruidas sin duplicados
     for infra, recs in reconstructed_prev_activations.items():
@@ -798,6 +924,16 @@ def calculate_conciliation_for_provider(
                 motivo = f"Continuación de cobro parcial mes anterior por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
             else:
                 motivo = f"Activación mes anterior liquidada por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
+            prev_extra = {}
+            if orig_rec.get("fecha_inicio_servicio"):
+                prev_extra["fecha_inicio_servicio"] = str(_coerce_date(orig_rec.get("fecha_inicio_servicio")))
+            if orig_rec.get("fecha_inicio_facturacion"):
+                prev_extra["fecha_inicio_facturacion"] = str(_coerce_date(orig_rec.get("fecha_inicio_facturacion")))
+            if orig_rec.get("kb_rule_id"):
+                prev_extra["kb_rule_id"] = orig_rec["kb_rule_id"]
+                prev_extra["kb_rule_version"] = orig_rec.get("kb_rule_version")
+                prev_extra["kb_case_id"] = orig_rec.get("kb_case_id")
+
             m_rec = MovementRecord(
                 marquilla=act["marquilla"],
                 nombre_tenedor=act.get("nombre_tenedor") or tenedor_by_marquilla.get(act["marquilla"], "N/A"),
@@ -812,7 +948,8 @@ def calculate_conciliation_for_provider(
                 dias_impactados=act["dia"],
                 source="BACKUP_JD_CURRENT",
                 contributes_to_calculation=True,
-                motivo_calculo=motivo
+                motivo_calculo=motivo,
+                extra_info=prev_extra
             )
             movement_records.append(m_rec.to_dict())
 
@@ -846,6 +983,16 @@ def calculate_conciliation_for_provider(
             comm_d = to_commercial_day(f_orig) if f_orig else (30 - act["dias"] if act["dias"] < 30 else 1)
             custom_motive = act.get("motivo_calculo")
             default_motive = f"Activación mes actual liquidada por {act['dias']} días activos (+${act['valor']:,.2f} COP)."
+            curr_extra = {}
+            if orig_rec.get("fecha_inicio_servicio"):
+                curr_extra["fecha_inicio_servicio"] = str(_coerce_date(orig_rec.get("fecha_inicio_servicio")))
+            if orig_rec.get("fecha_inicio_facturacion"):
+                curr_extra["fecha_inicio_facturacion"] = str(_coerce_date(orig_rec.get("fecha_inicio_facturacion")))
+            if orig_rec.get("kb_rule_id"):
+                curr_extra["kb_rule_id"] = orig_rec["kb_rule_id"]
+                curr_extra["kb_rule_version"] = orig_rec.get("kb_rule_version")
+                curr_extra["kb_case_id"] = orig_rec.get("kb_case_id")
+
             m_rec = MovementRecord(
                 marquilla=act["marquilla"],
                 nombre_tenedor=act.get("nombre_tenedor") or tenedor_by_marquilla.get(act["marquilla"], "N/A"),
@@ -860,7 +1007,8 @@ def calculate_conciliation_for_provider(
                 dias_impactados=act["dias"],
                 source="BACKUP_JD_CURRENT",
                 contributes_to_calculation=True,
-                motivo_calculo=custom_motive or default_motive
+                motivo_calculo=custom_motive or default_motive,
+                extra_info=curr_extra
             )
             movement_records.append(m_rec.to_dict())
 
@@ -902,6 +1050,14 @@ def calculate_conciliation_for_provider(
             f"Tol: {tolerance:.2f} (Líneas: {contributing_lines}) | "
             f"Status: {status} ({motivo_status})"
         )
+
+        kb_applied_records = kb_applied_by_infra.get(infra, [])
+        human_review_flags = human_review_flags_by_infra.get(infra, [])
+        if kb_applied_records or human_review_flags:
+            trace.mathematical_breakdown.append(
+                f"KnowledgeAudit: {infra} | AppliedRules={len(kb_applied_records)} | "
+                f"HumanReviewFlags={len(human_review_flags)}"
+            )
 
         results[infra] = {
             "status": status,
@@ -945,7 +1101,13 @@ def calculate_conciliation_for_provider(
                 "no_event_count": max(0, total_eval_infra - len(movement_records)),
                 "records": movement_records
             },
-            "trace": trace.to_dict()
+            "trace": trace.to_dict(),
+            "knowledge_audit": {
+                "registry_version": KNOWLEDGE_REGISTRY_VERSION,
+                "applied_rules": kb_applied_records,
+                "human_review_flags": human_review_flags,
+                "requires_human_review": len(human_review_flags) > 0,
+            },
         }
 
     return results
