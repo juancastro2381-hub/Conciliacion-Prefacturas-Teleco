@@ -16,7 +16,7 @@ from typing import Any
 
 from src.domain.services.commercial_calendar import to_commercial_day
 
-KNOWLEDGE_REGISTRY_VERSION = "1.0.0"
+KNOWLEDGE_REGISTRY_VERSION = "1.1.0"
 
 
 def _coerce_date(dt: datetime.date | datetime.datetime | None) -> datetime.date | None:
@@ -133,9 +133,11 @@ class HumanReviewFlag:
     review_reason: str
     source_evidence: dict[str, Any] = field(default_factory=dict)
     requires_human_review: bool = True
+    flag_code: str = "HUMAN_REVIEW_REQUIRED"
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "flag_code": self.flag_code,
             "marquilla": self.marquilla,
             "infraestructura": self.infraestructura,
             "rule_id": self.rule_id,
@@ -377,6 +379,131 @@ _RAW_RULES: dict[str, KnowledgeRuleDefinition] = {
         ),
         related_core_rules=("R-004",),
     ),
+    "KB-R-009": KnowledgeRuleDefinition(
+        rule_id="KB-R-009",
+        name="Resolución Canónica de Identidad de Infraestructura y Capacidad",
+        business_definition=(
+            "Las variantes nominales entre resumen, detalle y BackUp JD (ej. '07 UNIDADES DE RACK' y '7UR_UFINET') "
+            "se resuelven determinísticamente hacia una única identidad canónica interna anclada al nombre exacto del "
+            "resumen de prefactura, preservando la descripción bruta en trazabilidad y aislando capacidades de rack (7, 21, 42)."
+        ),
+        preconditions=(
+            "provider válido",
+            "descripcion_servicio o infraestructura no vacía",
+            "prohibido empatar identidades únicamente por igualdad monetaria total_55",
+        ),
+        required_evidence=(
+            "Texto de infraestructura en resumen de prefactura y descripcion_servicio en detalle/BackUp JD",
+        ),
+        expected_movement_classification="CANONICAL_IDENTITY_CONSOLIDATION",
+        expected_period_assignment="CURR",
+        financial_impact_semantics="Consolida resumen tarifario y evidencia BackUp JD bajo una sola categoría sin duplicar ni crear tarjetas fantasma.",
+        known_exceptions=(
+            "Capacidades numéricas distintas (7UR, 21UR, 42UR) nunca se fusionan entre sí.",
+            "Una misma marquilla puede coexistir legítimamente en infraestructuras distintas.",
+        ),
+        rule_version="1.0.0",
+        approval_status="APPROVED",
+        regression_test_refs=(
+            "tests/unit/domain/test_infrastructure_identity.py::test_ufinet_07ur_canonical_resolution",
+            "tests/integration/test_new_service_recognition.py::test_ufinet_0cd0ae66_consolidated_new_service_pass",
+        ),
+        related_core_rules=("R-001", "R-004"),
+    ),
+    "KB-R-010": KnowledgeRuleDefinition(
+        rule_id="KB-R-010",
+        name="Reconocimiento de Servicio o Unidad Nueva con Inicio Día 1 en CURR",
+        business_definition=(
+            "Cuando una unidad comercial (marquilla, infraestructura canónica) está ausente de la prefactura anterior, "
+            "aparece facturada en la prefactura actual con evidencia BackUp JD cuya fecha_inicio_facturacion es el día 1 "
+            "del período actual (y >= fecha_inicio_servicio), se reconoce como ACTIVACION de 30 días en CURR sin fabricar movimiento previo."
+        ),
+        preconditions=(
+            "present_in_prev_prefactura == False",
+            "present_in_curr_prefactura == True",
+            "val_curr_55 > 0.0",
+            "fecha_inicio_facturacion == día 1 de month_current",
+            "fecha_inicio_facturacion >= fecha_inicio_servicio (si ambas existen)",
+        ),
+        required_evidence=(
+            "Ausencia de (marquilla, infraestructura) en PREFACTURA_PREV Detalle",
+            "Presencia en PREFACTURA_CURR Detalle con total_55 > 0",
+            "Registro BackUp JD con fecha_inicio_facturacion en día 1 de CURR",
+        ),
+        expected_movement_classification="ACTIVACION",
+        expected_period_assignment="CURR",
+        financial_impact_semantics="+30 * r55 COP en CURR; $0.00 en PREV (protege KB-R-003 y contratos continuos existentes).",
+        known_exceptions=(
+            "Contratos ya existentes en PREFACTURA_PREV con fecha_inicio_facturacion día 1 (ciclo mensual vigente) no son activaciones nuevas.",
+            "Registros con fecha_inicio_servicio a mitad del mes previo sin presencia previa respetan KB-R-003 (NO_MOVEMENT).",
+        ),
+        rule_version="1.0.0",
+        approval_status="APPROVED",
+        regression_test_refs=(
+            "tests/unit/domain/test_reconciliation_knowledge.py::test_kb_r010_day1_new_service_and_continuing_guard",
+            "tests/integration/test_new_service_recognition.py::test_new_infrastructure_day1_activation",
+        ),
+        related_core_rules=("R-001", "R-003", "R-004"),
+    ),
+    "KB-R-011": KnowledgeRuleDefinition(
+        rule_id="KB-R-011",
+        name="Escalamiento de Categorías Sin Mapeo y Evidencia Operativa Insuficiente",
+        business_definition=(
+            "Prohíbe emitir tarjetas financieras PASS sintéticas para categorías BackUp JD con tarifa $0.00 sin resumen asociado, "
+            "y exige adjuntar HumanReviewFlag con requires_human_review=True preservando FAIL cuando exista variación de cantidad "
+            "o delta monetario > $1.00 COP sin movimientos evaluados en BackUp JD."
+        ),
+        preconditions=(
+            "(total_evaluated == 0 and (qty_curr > qty_prev or abs(delta_real) > DECIMAL_TOLERANCE_COP))",
+            "OR (categoría BackUp JD sin resumen ni tarifa $0.00 con novedad activa o presencia en Detalle)",
+        ),
+        required_evidence=(
+            "Conteo de movimientos evaluados en BackUp JD vs variación de cantidad/valor en resumen de prefacturas",
+        ),
+        expected_movement_classification="FLAG_HUMAN_REVIEW",
+        expected_period_assignment="NONE",
+        financial_impact_semantics="$0.00 sintético; preserva FAIL cuando residual > $1.00 COP (R-004).",
+        known_exceptions=(
+            "Filas históricas de catálogo no facturadas MES_COMPLETO ausentes de Detalle (ej. CLARO FIJO_TV METROS) se conservan en trace sin generar alerta falsa ni tarjeta PASS.",
+        ),
+        rule_version="1.0.0",
+        approval_status="APPROVED",
+        regression_test_refs=(
+            "tests/unit/domain/test_reconciliation_knowledge.py::test_kb_r011_missing_evidence_and_unmapped_guards",
+            "tests/integration/test_new_service_recognition.py::test_missing_backup_evidence_preserves_fail_with_review_flag",
+        ),
+        related_core_rules=("R-004",),
+    ),
+    "KB-R-012": KnowledgeRuleDefinition(
+        rule_id="KB-R-012",
+        name="Guardia Anti-Duplicados y Remapeo entre Períodos por Identidad Comercial",
+        business_definition=(
+            "Evalúa unicidad operativa estrictamente sobre (proveedor, marquilla, infraestructura_canonica): impide doble conteo "
+            "cuando coexisten filas conflictivas de activación y marca remapeos reales entre categorías disjuntas, protegiendo "
+            "movimientos duales R-003 y marquillas compartidas legítimamente entre distintas infraestructuras."
+        ),
+        preconditions=(
+            "Múltiples filas de ACTIVACION no complementarias para (proveedor, marquilla, infraestructura_canonica)",
+            "OR cambio disjunto de infraestructura_canonica para una marquilla entre PREV y CURR sin coexistencia multi-servicio",
+        ),
+        required_evidence=(
+            "Filas de BackUp JD y detalles PREV/CURR indexados por (proveedor, marquilla, infraestructura_canonica)",
+        ),
+        expected_movement_classification="DUPLICATE_OR_REMAP_GUARD",
+        expected_period_assignment="CURR",
+        financial_impact_semantics="Evita doble liquidación conservando el primer movimiento determinístico y preservando la evidencia en HumanReviewFlag.",
+        known_exceptions=(
+            "Activación + Cancelación simultánea en la misma línea bajo R-003 nunca se marca como duplicado.",
+            "Marquillas compartidas en distintas infraestructuras (ej. CW DATOS + MIXTO) son válidas.",
+        ),
+        rule_version="1.0.0",
+        approval_status="APPROVED",
+        regression_test_refs=(
+            "tests/unit/domain/test_reconciliation_knowledge.py::test_kb_r012_duplicate_and_remapping_guards",
+            "tests/integration/test_new_service_recognition.py::test_duplicate_activations_not_double_counted",
+        ),
+        related_core_rules=("R-003", "R-004"),
+    ),
 }
 
 KNOWLEDGE_RULE_REGISTRY: MappingProxyType[str, KnowledgeRuleDefinition] = MappingProxyType(_RAW_RULES)
@@ -569,6 +696,67 @@ _RAW_CASES: dict[str, ReconciliationCaseRecord] = {
             "88824e2c-240b-40bc-a234-164780df9483",
             "f8e28905-5fd7-4940-a660-450ac960d662",
         ),
+    ),
+    "KB-C-009": ReconciliationCaseRecord(
+        case_id="KB-C-009",
+        title="Identidad dividida UFINET 07 UNIDADES DE RACK / 7UR_UFINET (01A48U06)",
+        problem_description=(
+            "En UFINET Ago->Sep 2026 (0cd0ae66) y Sep->Oct 2026 (30e7e8be), '07 UNIDADES DE RACK' y '7UR_UFINET' se separaban "
+            "en dos categorías: un FAIL ($432,692.63 y $378,606.05) sin movimientos y una tarjeta fantasma '7UR_UFINET' en PASS con $0.00."
+        ),
+        root_cause="Falta de resolución canónica entre prefijos numéricos UR/Unidades y nombres anclados al resumen en map_infrastructure_type.",
+        source_evidence_pattern="Resumen '07 UNIDADES DE RACK' + Detalle/BackUp JD '7UR_UFINET' (marquilla 01A48U06, 16d en Sep / 14d KB-R-002 en Oct).",
+        correct_business_interpretation=(
+            "Ambas descripciones pertenecen a una sola categoría comercial ('07 UNIDADES DE RACK'); en 0cd0ae66 liquida 16d (+432,692.77, residual $0.14 PASS) "
+            "y en 30e7e8be recupera 14d previos (+378,606.18, residual $0.13 PASS), sin tarjeta fantasma."
+        ),
+        approved_correction="Resolución canónica resumen-anclada vía InfrastructureIdentityResolver (KB-R-009).",
+        affected_calculation_layer="infrastructure_identity + calculation_engine + calculate_comparison._build_trace_report",
+        regression_test_ids=(
+            "tests/unit/domain/test_infrastructure_identity.py::test_ufinet_07ur_canonical_resolution",
+            "tests/integration/test_new_service_recognition.py::test_ufinet_0cd0ae66_consolidated_new_service_pass",
+            "tests/integration/test_new_service_recognition.py::test_ufinet_30e7e8be_continuation_pass",
+        ),
+        related_rule_ids=("KB-R-009", "KB-R-002", "KB-R-011"),
+        reference_comparisons=("0cd0ae66-2d73-4eef-ae8e-fcf9434ad7d9", "30e7e8be-79c3-43bd-9057-0f0892717ed5"),
+    ),
+    "KB-C-010": ReconciliationCaseRecord(
+        case_id="KB-C-010",
+        title="Unidad comercial o servicio nuevo con inicio de facturación Día 1 clasificado como MES_COMPLETO",
+        problem_description=(
+            "Un servicio o marquilla ausente de la prefactura anterior que inicia facturación el día 1 de CURR es clasificado "
+            "como MES_COMPLETO y omitido en Paso 3 y Paso 4, produciendo Delta Motor $0.00 y FAIL."
+        ),
+        root_cause="Falta de evaluación cruzada entre ausencia previa, presencia actual y fecha_inicio_facturacion en día 1 CURR.",
+        source_evidence_pattern="(marquilla, canonical_infra) not in prev_details_map, curr_val > 0, fecha_inicio_facturacion == día 1 CURR.",
+        correct_business_interpretation="Reconocer ACTIVACION CURR de 30 días sin afectar contratos continuos existentes ni fabricar movimientos previos.",
+        approved_correction="Evaluación pura vía evaluate_new_service_day1_commencement (KB-R-010) preservando KB-R-003.",
+        affected_calculation_layer="reconciliation_knowledge + calculation_engine.calculate_conciliation_for_provider (Step 3)",
+        regression_test_ids=(
+            "tests/unit/domain/test_reconciliation_knowledge.py::test_kb_r010_day1_new_service_and_continuing_guard",
+            "tests/integration/test_new_service_recognition.py::test_new_infrastructure_day1_activation",
+        ),
+        related_rule_ids=("KB-R-010",),
+        reference_comparisons=(),
+    ),
+    "KB-C-011": ReconciliationCaseRecord(
+        case_id="KB-C-011",
+        title="Variación de servicio nuevo o incremento de cantidad sin respaldo operativo en BackUp JD",
+        problem_description=(
+            "Cuando una infraestructura reporta cantidad_curr > cantidad_prev o variación monetaria > $1.00 COP sin filas en BackUp JD, "
+            "faltaba marcación estructurada de revisión humana explicando la ausencia de evidencia."
+        ),
+        root_cause="Ausencia de guardia explícito de evidencia insuficiente en Step 6 y manejo de categorías no mapeadas.",
+        source_evidence_pattern="total_evaluated == 0 con qty_curr > qty_prev o abs(delta_real) > $1.00 COP.",
+        correct_business_interpretation="Preservar el veredicto FAIL y adjuntar HumanReviewFlag (MISSING_OPERATIONAL_EVIDENCE) sin inventar movimientos.",
+        approved_correction="Guardia pura vía evaluate_missing_operational_evidence y evaluate_unmapped_backup_record (KB-R-011).",
+        affected_calculation_layer="reconciliation_knowledge + calculation_engine (Step 6)",
+        regression_test_ids=(
+            "tests/unit/domain/test_reconciliation_knowledge.py::test_kb_r011_missing_evidence_and_unmapped_guards",
+            "tests/integration/test_new_service_recognition.py::test_missing_backup_evidence_preserves_fail_with_review_flag",
+        ),
+        related_rule_ids=("KB-R-011",),
+        reference_comparisons=(),
     ),
 }
 
@@ -814,4 +1002,283 @@ def evaluate_billing_commencement_rule(
         action="NO_MOVEMENT",
         explanation="Sin ajuste previo requerido.",
         source_evidence=evidence,
+    )
+
+
+def evaluate_new_service_day1_commencement(
+    present_in_prev_prefactura: bool,
+    present_in_curr_prefactura: bool,
+    infra_in_prev_summary: bool,
+    val_curr_55: float,
+    init_serv: datetime.date | datetime.datetime | None,
+    init_fact: datetime.date | datetime.datetime | None,
+    month_current: datetime.date | datetime.datetime,
+) -> BillingCommencementDecision:
+    """
+    Evalúa de forma pura (KB-R-010) si un registro clasificado inicialmente como 'MES_COMPLETO'
+    corresponde a una activación legítima nueva de día 1 en el período actual (CURR).
+
+    Salvaguardas estrictas:
+    - Contratos ya presentes en PREFACTURA_PREV nunca se reclasifican como nuevos.
+    - Registros con inicio de servicio a mitad del mes anterior sin presencia previa respetan KB-R-003.
+    - Fechas contradictorias o fecha_inicio_facturacion faltante en servicio iniciado el día 1 de CURR
+      generan FLAG_HUMAN_REVIEW sin impacto sintético.
+    """
+    init_s = _coerce_date(init_serv)
+    init_f = _coerce_date(init_fact)
+    curr_m = _coerce_date(month_current)
+    assert curr_m is not None
+
+    prev_m = curr_m.month - 1 if curr_m.month > 1 else 12
+    prev_y = curr_m.year if curr_m.month > 1 else curr_m.year - 1
+
+    evidence = {
+        "present_in_prev_prefactura": present_in_prev_prefactura,
+        "present_in_curr_prefactura": present_in_curr_prefactura,
+        "infra_in_prev_summary": infra_in_prev_summary,
+        "val_curr_55": round(float(val_curr_55), 2),
+        "fecha_inicio_servicio": str(init_s) if init_s else None,
+        "fecha_inicio_facturacion": str(init_f) if init_f else None,
+        "month_current": f"{curr_m.year}-{curr_m.month:02d}",
+    }
+
+    if init_s is not None and init_f is not None and init_f < init_s:
+        rule = get_approved_rule("KB-R-004")
+        reason = (
+            f"Fechas contradictorias en BackUp JD: fecha_inicio_facturacion ({init_f}) "
+            f"precede a fecha_inicio_servicio ({init_s})."
+        )
+        return BillingCommencementDecision(
+            action="FLAG_HUMAN_REVIEW",
+            rule_id=rule.rule_id,
+            rule_version=rule.rule_version,
+            requires_human_review=True,
+            review_reason=reason,
+            explanation=reason,
+            source_evidence=evidence,
+        )
+
+    if present_in_prev_prefactura:
+        return BillingCommencementDecision(
+            action="NO_MOVEMENT",
+            explanation="Contrato continuo ya presente en prefactura anterior; no es activación nueva de Día 1.",
+            source_evidence=evidence,
+        )
+
+    if not present_in_curr_prefactura or val_curr_55 <= 0.0:
+        return BillingCommencementDecision(
+            action="NO_MOVEMENT",
+            explanation="Sin facturación positiva verificada en prefactura actual.",
+            source_evidence=evidence,
+        )
+
+    if init_f is None:
+        if init_s is not None and init_s.year == curr_m.year and init_s.month == curr_m.month and init_s.day == 1:
+            rule = get_approved_rule("KB-R-004")
+            reason = (
+                "Servicio iniciado el día 1 de CURR presente solo en prefactura actual sin fecha_inicio_facturacion "
+                "explícita; requiere revisión humana."
+            )
+            return BillingCommencementDecision(
+                action="FLAG_HUMAN_REVIEW",
+                rule_id=rule.rule_id,
+                rule_version=rule.rule_version,
+                requires_human_review=True,
+                review_reason=reason,
+                explanation=reason,
+                source_evidence=evidence,
+            )
+        return BillingCommencementDecision(
+            action="NO_MOVEMENT",
+            explanation="Sin fecha_inicio_facturacion para evaluar activación nueva de Día 1.",
+            source_evidence=evidence,
+        )
+
+    is_fact_day1_curr = (init_f.year == curr_m.year and init_f.month == curr_m.month and init_f.day == 1)
+    if not is_fact_day1_curr:
+        return BillingCommencementDecision(
+            action="NO_MOVEMENT",
+            explanation="fecha_inicio_facturacion no corresponde al día 1 del período actual.",
+            source_evidence=evidence,
+        )
+
+    is_serv_in_curr = init_s is not None and init_s.year == curr_m.year and init_s.month == curr_m.month
+    is_serv_day30_prev_new_infra = (
+        not infra_in_prev_summary
+        and init_s is not None
+        and init_s.year == prev_y
+        and init_s.month == prev_m
+        and to_commercial_day(init_s) == 30
+    )
+
+    if init_s is None or is_serv_in_curr or is_serv_day30_prev_new_infra:
+        rule = get_approved_rule("KB-R-010")
+        return BillingCommencementDecision(
+            action="APPLY_MOVEMENT",
+            target_period="CURR",
+            tipo_novedad="ACTIVACION",
+            dias_impactados=30,
+            rule_id=rule.rule_id,
+            rule_version=rule.rule_version,
+            case_id="KB-C-010",
+            explanation=(
+                f"Unidad nueva ausente en prefactura anterior con inicio de facturación {init_f} "
+                f"y cobro activo en CURR: activación Día 1 asignada a CURR (30 días)."
+            ),
+            source_evidence=evidence,
+        )
+
+    return BillingCommencementDecision(
+        action="NO_MOVEMENT",
+        explanation="Registro con inicio de servicio anterior sin elegibilidad de activación Día 1 (protección KB-R-003).",
+        source_evidence=evidence,
+    )
+
+
+def evaluate_missing_operational_evidence(
+    infra: str,
+    qty_prev: int,
+    qty_curr: int,
+    delta_real: float,
+    total_evaluated: int,
+    tolerance: float = 1.0,
+) -> HumanReviewFlag | None:
+    """
+    Evalúa (KB-R-011) si existe variación positiva de cantidad o discrepancia monetaria > tolerancia
+    con cero movimientos evaluados en BackUp JD. Nunca fuerza PASS ni inventa movimientos.
+    """
+    if total_evaluated != 0:
+        return None
+    if qty_curr <= qty_prev and abs(delta_real) <= tolerance:
+        return None
+
+    rule = get_approved_rule("KB-R-011")
+    return HumanReviewFlag(
+        flag_code="MISSING_OPERATIONAL_EVIDENCE",
+        marquilla="INFRA_LEVEL",
+        infraestructura=infra,
+        rule_id=rule.rule_id,
+        rule_version=rule.rule_version,
+        review_reason=(
+            f"Evidencia operativa faltante en BackUp JD para '{infra}': cantidad ({qty_prev} -> {qty_curr}) "
+            f"o variación facturada (${delta_real:,.2f} COP) sin registros evaluados (0 movimientos)."
+        ),
+        source_evidence={
+            "cantidad_prev": qty_prev,
+            "cantidad_curr": qty_curr,
+            "delta_real_cop": round(float(delta_real), 2),
+            "total_evaluated_backup_jd": total_evaluated,
+            "tolerance_cop": round(float(tolerance), 2),
+        },
+    )
+
+
+def evaluate_unmapped_backup_record(
+    marquilla: str,
+    raw_desc: str,
+    canonical_key: str,
+    novedades_list: list[str],
+    in_prefactura_details: bool,
+    valor_total_servicio: float = 0.0,
+) -> HumanReviewFlag | None:
+    """
+    Evalúa (KB-R-011) un registro de BackUp JD no mapeado a ningún resumen de prefactura.
+    Solo escala alerta cuando hay novedad activa o presencia en Detalle de prefactura, evitando
+    falsos positivos para catálogos históricos no facturados (ej. CLARO FIJO_TV METROS MES_COMPLETO).
+    """
+    has_active_novedad = any(n in ("ACTIVACION", "CANCELACION") for n in novedades_list)
+    if not (has_active_novedad or in_prefactura_details):
+        return None
+
+    rule = get_approved_rule("KB-R-011")
+    return HumanReviewFlag(
+        flag_code="UNMAPPED_ZERO_TARIFF_CATEGORY",
+        marquilla=marquilla,
+        infraestructura=canonical_key,
+        rule_id=rule.rule_id,
+        rule_version=rule.rule_version,
+        review_reason=(
+            f"Registro activo o facturado en Detalle con descripción '{raw_desc}' (canónica '{canonical_key}') "
+            f"sin categoría tarifaria coincidente en el resumen de prefactura."
+        ),
+        source_evidence={
+            "raw_descripcion_servicio": raw_desc,
+            "canonical_key": canonical_key,
+            "novedades": list(novedades_list),
+            "in_prefactura_details": in_prefactura_details,
+            "valor_total_servicio": round(float(valor_total_servicio), 2),
+        },
+    )
+
+
+def evaluate_duplicate_activation_conflict(
+    marquilla: str,
+    infra: str,
+    first_record: dict[str, Any],
+    duplicate_record: dict[str, Any],
+) -> HumanReviewFlag:
+    """
+    Genera marcación inmutable (KB-R-012) cuando coexisten dos filas de activación conflictivas
+    para la misma identidad comercial (proveedor, marquilla, infraestructura_canonica).
+    """
+    rule = get_approved_rule("KB-R-012")
+    return HumanReviewFlag(
+        flag_code="DUPLICATE_ACTIVATION_CONFLICT",
+        marquilla=marquilla,
+        infraestructura=infra,
+        rule_id=rule.rule_id,
+        rule_version=rule.rule_version,
+        review_reason=(
+            f"Evidencia duplicada detectada para ({marquilla}, {infra}): múltiples filas de activación en BackUp JD; "
+            f"se conserva una única liquidación para prevenir doble conteo."
+        ),
+        source_evidence={
+            "first_record": {
+                "raw_descripcion": first_record.get("descripcion_servicio"),
+                "row_num": first_record.get("row_num"),
+                "fecha_inicio_servicio": str(_coerce_date(first_record.get("fecha_inicio_servicio"))),
+                "fecha_inicio_facturacion": str(_coerce_date(first_record.get("fecha_inicio_facturacion"))),
+                "dias_facturacion": first_record.get("dias_facturacion"),
+            },
+            "duplicate_record": {
+                "raw_descripcion": duplicate_record.get("descripcion_servicio"),
+                "row_num": duplicate_record.get("row_num"),
+                "fecha_inicio_servicio": str(_coerce_date(duplicate_record.get("fecha_inicio_servicio"))),
+                "fecha_inicio_facturacion": str(_coerce_date(duplicate_record.get("fecha_inicio_facturacion"))),
+                "dias_facturacion": duplicate_record.get("dias_facturacion"),
+            },
+        },
+    )
+
+
+def evaluate_cross_period_remapping(
+    marquilla: str,
+    prev_infras: set[str],
+    curr_infras: set[str],
+    target_infra: str,
+) -> HumanReviewFlag | None:
+    """
+    Detecta cambios disjuntos de categoría para una misma marquilla entre PREV y CURR (KB-R-012).
+    Nunca marca como remapeo marquillas multi-servicio que mantienen al menos una infraestructura en común.
+    """
+    if not prev_infras or not curr_infras:
+        return None
+    if not prev_infras.isdisjoint(curr_infras):
+        return None
+
+    rule = get_approved_rule("KB-R-012")
+    return HumanReviewFlag(
+        flag_code="CROSS_PERIOD_REMAPPING_DETECTED",
+        marquilla=marquilla,
+        infraestructura=target_infra,
+        rule_id=rule.rule_id,
+        rule_version=rule.rule_version,
+        review_reason=(
+            f"Marquilla '{marquilla}' cambió de categoría sin continuidad entre períodos: "
+            f"PREV={sorted(prev_infras)} -> CURR={sorted(curr_infras)}."
+        ),
+        source_evidence={
+            "prev_infrastructures": sorted(prev_infras),
+            "curr_infrastructures": sorted(curr_infras),
+        },
     )

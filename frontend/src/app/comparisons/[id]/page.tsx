@@ -103,15 +103,27 @@ export default function ComparisonDetailPage({ params }: PageProps) {
   const hasAllFiles = hasPrev && hasCurr && hasBackup;
 
   const handleRunReconciliation = async () => {
-    if (!hasAllFiles) return;
+    if (
+      !hasAllFiles ||
+      comparison.status === ComparisonStatus.COMPLETADA ||
+      comparison.status === ComparisonStatus.PROCESANDO
+    ) {
+      return;
+    }
     setCalculating(true);
     try {
       await ComparisonService.calculate(comparison.id);
       notify.success("El motor matemático de conciliación ha iniciado.");
       refetch();
     } catch (err: any) {
-      console.error(err);
-      notify.error(err.detail || "Falla al ejecutar el cálculo.");
+      const msg =
+        typeof err?.detail === "string"
+          ? err.detail
+          : "No fue posible ejecutar el cálculo por bloqueo del ciclo de vida.";
+      notify.error(msg);
+      if (err?.status === 409) {
+        refetch();
+      }
     } finally {
       setCalculating(false);
     }

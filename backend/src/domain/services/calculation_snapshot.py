@@ -16,7 +16,7 @@ from src.domain.services.reconciliation_knowledge import KNOWLEDGE_REGISTRY_VERS
 # =====================================================================
 #  Versiones Autoritativas del Sistema (Fase 5)
 # =====================================================================
-SYSTEM_ENGINE_VERSION = "1.1.0"
+SYSTEM_ENGINE_VERSION = "1.2.0"
 SYSTEM_PARSER_VERSION = "1.0.0"
 SYSTEM_RULES_MATRIX_VERSION = "1.0.0"
 SYSTEM_KNOWLEDGE_REGISTRY_VERSION = KNOWLEDGE_REGISTRY_VERSION

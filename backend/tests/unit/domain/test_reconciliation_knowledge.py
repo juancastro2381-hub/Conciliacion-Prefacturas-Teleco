@@ -12,6 +12,11 @@ from src.domain.services.reconciliation_knowledge import (
     BillingCommencementDecision,
     HumanReviewFlag,
     evaluate_billing_commencement_rule,
+    evaluate_cross_period_remapping,
+    evaluate_duplicate_activation_conflict,
+    evaluate_missing_operational_evidence,
+    evaluate_new_service_day1_commencement,
+    evaluate_unmapped_backup_record,
     get_approved_rule,
     list_approved_rules,
     list_reconciliation_cases,
@@ -19,9 +24,9 @@ from src.domain.services.reconciliation_knowledge import (
 
 
 def test_knowledge_registry_immutability_and_metadata():
-    assert KNOWLEDGE_REGISTRY_VERSION == "1.0.0"
-    assert len(KNOWLEDGE_RULE_REGISTRY) == 8
-    assert len(RECONCILIATION_CASE_LIBRARY) == 8
+    assert KNOWLEDGE_REGISTRY_VERSION == "1.1.0"
+    assert len(KNOWLEDGE_RULE_REGISTRY) == 12
+    assert len(RECONCILIATION_CASE_LIBRARY) == 11
 
     # MappingProxyType prevents runtime mutation
     with pytest.raises(TypeError):
@@ -30,7 +35,7 @@ def test_knowledge_registry_immutability_and_metadata():
         RECONCILIATION_CASE_LIBRARY["KB-C-999"] = None  # type: ignore[index]
 
     rules = list_approved_rules()
-    assert len(rules) == 8
+    assert len(rules) == 12
     for r in rules:
         assert r["approval_status"] == "APPROVED"
         assert r["rule_version"] == "1.0.0"
@@ -39,7 +44,7 @@ def test_knowledge_registry_immutability_and_metadata():
         assert len(r["regression_test_refs"]) >= 1
 
     cases = list_reconciliation_cases()
-    assert len(cases) == 8
+    assert len(cases) == 11
     for c in cases:
         assert len(c["regression_test_ids"]) >= 1
         assert len(c["related_rule_ids"]) >= 1
@@ -257,3 +262,133 @@ def test_kb_r001_feb28_feb29_day31_calendar_cases():
     assert d_31.target_period == "CURR"
     assert d_31.dias_impactados == 30
     assert d_31.rule_id == "KB-R-001"
+
+
+def test_kb_r010_day1_new_service_and_continuing_guard():
+    """KB-R-010: Unidad nueva en Day-1 CURR activa 30d; contratos continuos o KB-R-003 no fabrican activación."""
+    new_curr = evaluate_new_service_day1_commencement(
+        present_in_prev_prefactura=False,
+        present_in_curr_prefactura=True,
+        infra_in_prev_summary=False,
+        val_curr_55=400000.0,
+        init_serv=datetime.date(2026, 9, 1),
+        init_fact=datetime.date(2026, 9, 1),
+        month_current=datetime.date(2026, 9, 30),
+    )
+    assert new_curr.action == "APPLY_MOVEMENT"
+    assert new_curr.target_period == "CURR"
+    assert new_curr.tipo_novedad == "ACTIVACION"
+    assert new_curr.dias_impactados == 30
+    assert new_curr.rule_id == "KB-R-010"
+    assert new_curr.case_id == "KB-C-010"
+
+    # Continuing contract (UFINET 42UR 02A21U42 pattern) -> NO_MOVEMENT
+    continuing = evaluate_new_service_day1_commencement(
+        present_in_prev_prefactura=True,
+        present_in_curr_prefactura=True,
+        infra_in_prev_summary=True,
+        val_curr_55=4056497.43,
+        init_serv=datetime.date(2020, 1, 30),
+        init_fact=datetime.date(2026, 9, 1),
+        month_current=datetime.date(2026, 9, 30),
+    )
+    assert continuing.action == "NO_MOVEMENT"
+
+    # KB-R-003 protection: mid-month PREV service start absent from PREV -> NO_MOVEMENT
+    mid_prev = evaluate_new_service_day1_commencement(
+        present_in_prev_prefactura=False,
+        present_in_curr_prefactura=True,
+        infra_in_prev_summary=False,
+        val_curr_55=165000.0,
+        init_serv=datetime.date(2026, 7, 15),
+        init_fact=datetime.date(2026, 8, 1),
+        month_current=datetime.date(2026, 8, 31),
+    )
+    assert mid_prev.action == "NO_MOVEMENT"
+
+    # Missing billing start date on Day-1 new service -> FLAG_HUMAN_REVIEW
+    missing_fact = evaluate_new_service_day1_commencement(
+        present_in_prev_prefactura=False,
+        present_in_curr_prefactura=True,
+        infra_in_prev_summary=False,
+        val_curr_55=400000.0,
+        init_serv=datetime.date(2026, 9, 1),
+        init_fact=None,
+        month_current=datetime.date(2026, 9, 30),
+    )
+    assert missing_fact.action == "FLAG_HUMAN_REVIEW"
+    assert missing_fact.requires_human_review is True
+    assert missing_fact.rule_id == "KB-R-004"
+
+
+def test_kb_r011_missing_evidence_and_unmapped_guards():
+    """KB-R-011: Missing JD evidence escalates flag; non-billed catalog rows do not trigger false alerts."""
+    missing = evaluate_missing_operational_evidence(
+        infra="07 UNIDADES DE RACK",
+        qty_prev=0,
+        qty_curr=1,
+        delta_real=432692.63,
+        total_evaluated=0,
+        tolerance=1.0,
+    )
+    assert missing is not None
+    assert missing.flag_code == "MISSING_OPERATIONAL_EVIDENCE"
+    assert missing.rule_id == "KB-R-011"
+    assert missing.requires_human_review is True
+
+    # Non-billed historical catalog row (CLARO FIJO_TV METROS) -> None
+    catalog_only = evaluate_unmapped_backup_record(
+        marquilla="TV001",
+        raw_desc="CLARO FIJO_TV METROS",
+        canonical_key="CLARO FIJO_TV METROS",
+        novedades_list=["MES_COMPLETO"],
+        in_prefactura_details=False,
+        valor_total_servicio=0.0,
+    )
+    assert catalog_only is None
+
+    # Active unmapped BackUp row -> HumanReviewFlag
+    active_unmapped = evaluate_unmapped_backup_record(
+        marquilla="XX01",
+        raw_desc="SERVICIO ESPECIAL DESCONOCIDO",
+        canonical_key="SERVICIO ESPECIAL DESCONOCIDO",
+        novedades_list=["ACTIVACION"],
+        in_prefactura_details=False,
+        valor_total_servicio=100000.0,
+    )
+    assert active_unmapped is not None
+    assert active_unmapped.flag_code == "UNMAPPED_ZERO_TARIFF_CATEGORY"
+    assert active_unmapped.rule_id == "KB-R-011"
+
+
+def test_kb_r012_duplicate_and_remapping_guards():
+    """KB-R-012: Conflicting duplicate activation flagged; shared multi-service marquillas preserved."""
+    dup = evaluate_duplicate_activation_conflict(
+        marquilla="01A48U06",
+        infra="07 UNIDADES DE RACK",
+        first_record={"descripcion_servicio": "7UR_UFINET", "row_num": 10},
+        duplicate_record={"descripcion_servicio": "07 UNIDADES DE RACK", "row_num": 11},
+    )
+    assert dup.flag_code == "DUPLICATE_ACTIVATION_CONFLICT"
+    assert dup.rule_id == "KB-R-012"
+    assert dup.requires_human_review is True
+
+    # Legitimate shared CW marquilla (DATOS -> DATOS + MIXTO): NOT flagged
+    shared = evaluate_cross_period_remapping(
+        marquilla="72A03B15",
+        prev_infras={"DATOS"},
+        curr_infras={"DATOS", "MIXTO"},
+        target_infra="MIXTO",
+    )
+    assert shared is None
+
+    # Disjoint category shift (VIDEO -> DATOS): flagged
+    disjoint = evaluate_cross_period_remapping(
+        marquilla="MQ_SHIFT",
+        prev_infras={"VIDEO"},
+        curr_infras={"DATOS"},
+        target_infra="DATOS",
+    )
+    assert disjoint is not None
+    assert disjoint.flag_code == "CROSS_PERIOD_REMAPPING_DETECTED"
+    assert disjoint.rule_id == "KB-R-012"

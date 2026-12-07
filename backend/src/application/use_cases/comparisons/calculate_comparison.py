@@ -2,11 +2,14 @@
 CalculateComparisonUseCase — Invocación del motor de conciliación y persistencia de resultados.
 Incluye trazabilidad completa del flujo de datos desde los archivos hasta el motor.
 """
+import copy
 import logging
 import os
 import time
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any, Optional
 from uuid import UUID
 
 
@@ -19,13 +22,31 @@ from src.domain.enums.log_event_type_enum import LogEventTypeEnum
 from src.domain.enums.log_severity_enum import LogSeverityEnum
 from src.domain.services.excel_parser import parse_prefactura_summary, parse_prefactura_detail, parse_backup_jd, normalize_name
 from src.domain.services.novedades_classifier import classify_provider, classify_novedad, classify_novedades
-from src.domain.services.calculation_engine import calculate_conciliation_for_provider, map_infrastructure_type
+from src.domain.services.calculation_engine import (
+    calculate_conciliation_for_provider,
+    get_defined_services_for_provider,
+    map_infrastructure_type,
+)
+from src.domain.services.infrastructure_identity import InfrastructureIdentityResolver
+from src.domain.services.reconciliation_knowledge import (
+    HumanReviewFlag,
+    _coerce_date,
+    evaluate_unmapped_backup_record,
+)
 from src.domain.services.calculation_snapshot import build_calculation_snapshot, compute_input_files_digest
+from src.domain.services.comparison_lifecycle_policy import (
+    ComparisonLifecyclePolicy,
+    comparison_execution_locks,
+    lock_and_load_active_comparison,
+    normalize_lifecycle_status,
+    rollback_if_in_transaction,
+)
 from src.infrastructure.config.settings import settings
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 from src.infrastructure.database.models.comparison_revalidation_model import ComparisonRevalidationModel
 from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
+from src.infrastructure.repositories.comparison_revalidation_repository_impl import ComparisonRevalidationRepositoryImpl
 from src.application.dtos.comparison_dto import ComparisonDTO
 
 logger = logging.getLogger(__name__)
@@ -44,9 +65,16 @@ def _build_trace_report(
     Genera un reporte de trazabilidad con métricas del flujo de datos
     desde los archivos de entrada hasta el motor de conciliación.
     """
-    # Resumen de los servicios detectados en cada archivo
-    prev_summary_infras = [normalize_name(s["infraestructura"]) for s in prev_summary]
-    curr_summary_infras = [normalize_name(s["infraestructura"]) for s in curr_summary]
+    resolver = InfrastructureIdentityResolver(
+        provider=provider,
+        prefactura_prev_services=prev_summary,
+        prefactura_curr_services=curr_summary,
+        defined_services=get_defined_services_for_provider(provider),
+    )
+
+    # Resumen de los servicios detectados en cada archivo (claves ancladas al resumen vía KB-R-009)
+    prev_summary_infras = [resolver.resolve(s["infraestructura"]).display_key for s in prev_summary]
+    curr_summary_infras = [resolver.resolve(s["infraestructura"]).display_key for s in curr_summary]
     
     # Clasificar registros del backup por proveedor
     backup_for_provider = []
@@ -54,14 +82,94 @@ def _build_trace_report(
         prov = classify_provider(r["descripcion_servicio"], r["nombre_operador"])
         if prov == provider:
             backup_for_provider.append(r)
+
+    detail_keys = {
+        (d.get("marquilla", ""), resolver.resolve(d.get("descripcion_servicio", "")).canonical_key)
+        for d in (prev_details + curr_details)
+        if classify_provider(d.get("descripcion_servicio", ""), d.get("nombre_operador", "")) == provider
+    }
     
     # Clasificar novedades del backup para el proveedor considerando movimientos duales
     novedades_breakdown = {"MES_COMPLETO": 0, "ACTIVACION": 0, "CANCELACION": 0, "OTRO": 0}
     novedades_by_infra: dict[str, dict] = {}
+    identity_resolutions: list[dict] = []
+    seen_resolution_pairs: set[tuple[str, str]] = set()
+    unmapped_backup_trace: list[dict] = []
+    unmapped_review_flags: list[dict] = []
+    seen_unmapped_flag_keys: set[tuple[str, str, str]] = set()
     
     for r in backup_for_provider:
         tipos = classify_novedades(r)
-        infra_key = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+        res_inf = resolver.resolve(r["descripcion_servicio"])
+        infra_key = res_inf.display_key
+
+        res_pair = (res_inf.raw_description, infra_key)
+        if res_pair not in seen_resolution_pairs:
+            seen_resolution_pairs.add(res_pair)
+            identity_resolutions.append(res_inf.to_dict())
+
+        # W-04: Mismo predicado único autoritativo que CalculationEngine (is_phantom_zero_tariff)
+        if resolver.is_phantom_zero_tariff(res_inf):
+            raw_serv = _coerce_date(r.get("fecha_inicio_servicio"))
+            raw_fact = _coerce_date(r.get("fecha_inicio_facturacion"))
+            in_details = (r.get("marquilla", ""), res_inf.canonical_key) in detail_keys
+
+            if raw_serv is not None and raw_fact is not None and raw_fact < raw_serv:
+                flag = HumanReviewFlag(
+                    flag_code="UNMAPPED_CONTRADICTORY_DATES",
+                    marquilla=r.get("marquilla", ""),
+                    infraestructura=res_inf.canonical_key,
+                    rule_id="KB-R-011",
+                    rule_version="1.0.0",
+                    review_reason=(
+                        f"Registro no mapeado con tarifa $0.00 ('{r['descripcion_servicio']}') presenta fechas "
+                        f"contradictorias: facturación ({raw_fact}) precede a servicio ({raw_serv})."
+                    ),
+                    source_evidence={
+                        "raw_descripcion_servicio": r.get("descripcion_servicio"),
+                        "canonical_infra": res_inf.canonical_key,
+                        "fecha_inicio_servicio": str(raw_serv),
+                        "fecha_inicio_facturacion": str(raw_fact),
+                        "source_row_num": r.get("row_num"),
+                    },
+                )
+            else:
+                flag = evaluate_unmapped_backup_record(
+                    marquilla=r.get("marquilla", ""),
+                    raw_desc=r["descripcion_servicio"],
+                    canonical_key=res_inf.canonical_key,
+                    novedades_list=tipos,
+                    in_prefactura_details=in_details,
+                    valor_total_servicio=float(r.get("valor_total_servicio") or 0.0),
+                )
+
+            if flag is not None:
+                flag_dict = flag.to_dict()
+                dedup_k = (flag_dict["flag_code"], flag_dict["marquilla"], flag_dict["infraestructura"])
+                if dedup_k not in seen_unmapped_flag_keys:
+                    seen_unmapped_flag_keys.add(dedup_k)
+                    unmapped_review_flags.append(flag_dict)
+            else:
+                flag_dict = None
+
+            unmapped_backup_trace.append({
+                "marquilla": r.get("marquilla", ""),
+                "raw_descripcion_servicio": r["descripcion_servicio"],
+                "canonical_key": res_inf.canonical_key,
+                "mapping_method": res_inf.mapping_method,
+                "novedades": tipos,
+                "row_num": r.get("row_num"),
+                "decision": "ESCALATED_FOR_REVIEW" if flag_dict else "RETAINED_IN_TRACE_NON_BILLED_CATALOG",
+                "reason": (
+                    flag_dict["review_reason"]
+                    if flag_dict
+                    else "Catálogo histórico no facturado (sin novedad activa ni presencia en Detalle); excluido de categorías financieras."
+                ),
+                "requires_human_review": flag_dict is not None,
+                "review_flag": flag_dict,
+            })
+            continue
+
         if infra_key not in novedades_by_infra:
             novedades_by_infra[infra_key] = {"MES_COMPLETO": 0, "ACTIVACION": 0, "CANCELACION": 0, "OTRO": 0, "marquillas": []}
         
@@ -104,6 +212,10 @@ def _build_trace_report(
             "filas_para_proveedor": len(backup_for_provider),
             "novedades_clasificadas": novedades_breakdown,
             "novedades_por_infraestructura": novedades_by_infra,
+            "identity_resolutions": identity_resolutions,
+            "unmapped_backup_records": unmapped_backup_trace,
+            "unmapped_review_flags": unmapped_review_flags,
+            "has_unmapped_review_flags": len(unmapped_review_flags) > 0,
         },
         "motor_conciliacion": {
             "infraestructuras_evaluadas": sorted(engine_infras),
@@ -144,6 +256,169 @@ def _build_trace_report(
     return trace
 
 
+@dataclass(frozen=True)
+class OriginalComparisonState:
+    """Snapshot inmutable del estado persistido antes de ejecutar un cálculo permitido."""
+
+    comparison_id: str
+    original_lifecycle_status: str
+    original_financial_status: str
+    original_results: Optional[dict[str, Any]]
+    original_snapshot: Optional[dict[str, Any]]
+    original_engine_version: Optional[str]
+    original_configuration_fingerprint: Optional[str]
+    original_completed_at: Optional[datetime]
+    original_execution_time_seconds: Optional[int]
+    had_prior_results: bool
+
+
+def extract_persisted_financial_status(results: Optional[dict[str, Any]]) -> tuple[str, bool]:
+    """
+    Deriva el estado financiero consolidado ('PASS', 'FAIL' o 'NOT_CALCULATED')
+    estrictamente a partir de resultados ya persistidos antes del cálculo.
+    Nunca utiliza resultados recién calculados.
+    """
+    if not results or not isinstance(results, dict):
+        return ("NOT_CALCULATED", False)
+
+    service_statuses: list[str] = []
+    for key, val in results.items():
+        if str(key).startswith("_"):
+            continue
+        if isinstance(val, dict) and val.get("status") is not None:
+            service_statuses.append(str(val.get("status")).strip().upper())
+
+    if not service_statuses:
+        return ("NOT_CALCULATED", False)
+    if any(st == "FAIL" for st in service_statuses):
+        return ("FAIL", True)
+    return ("PASS", True)
+
+
+def capture_original_comparison_state(comp: ComparisonModel) -> OriginalComparisonState:
+    """Captura de forma inmutable el estado persistido de la comparación antes del cálculo."""
+    orig_lifecycle = normalize_lifecycle_status(comp.status)
+    orig_results = copy.deepcopy(comp.results) if isinstance(comp.results, dict) else None
+    orig_fin, had_prior = extract_persisted_financial_status(orig_results)
+
+    raw_snap = orig_results.get("_snapshot") if isinstance(orig_results, dict) else None
+    orig_snap = copy.deepcopy(raw_snap) if isinstance(raw_snap, dict) else None
+
+    return OriginalComparisonState(
+        comparison_id=str(comp.id),
+        original_lifecycle_status=orig_lifecycle,
+        original_financial_status=orig_fin,
+        original_results=orig_results,
+        original_snapshot=orig_snap,
+        original_engine_version=orig_snap.get("engine_version") if orig_snap else None,
+        original_configuration_fingerprint=orig_snap.get("configuration_fingerprint") if orig_snap else None,
+        original_completed_at=comp.completed_at,
+        original_execution_time_seconds=comp.execution_time_seconds,
+        had_prior_results=had_prior,
+    )
+
+
+def _extract_service_amount(service_payload: dict[str, Any]) -> float:
+    """Extrae el monto numérico neto de un servicio desde el payload persistido o recalculado."""
+    val = service_payload.get("resultado_final")
+    if val is None:
+        val = service_payload.get("delta_motor")
+    try:
+        return float(val) if val is not None else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _compute_differences_versus_original(
+    original_state: OriginalComparisonState,
+    new_results: dict[str, Any],
+    new_financial_status: str,
+) -> tuple[bool, bool, dict[str, Any], str]:
+    """
+    Compara el resultado recalculado contra el estado original capturado previamente.
+    Retorna: (has_financial_status_change, has_financial_difference, differences_payload, primary_root_cause).
+    """
+    if not original_state.had_prior_results:
+        payload: dict[str, Any] = {
+            "initial_calculation": True,
+            "original_comparison_id": original_state.comparison_id,
+            "original_lifecycle_status": original_state.original_lifecycle_status,
+            "original_financial_status": original_state.original_financial_status,
+            "recalculated_financial_status": new_financial_status,
+            "original_engine_version": None,
+            "original_configuration_fingerprint": None,
+            "has_financial_status_change": False,
+            "has_financial_difference": False,
+            "services_with_differences": {},
+        }
+        return (False, False, payload, "NO_DIFFERENCE")
+
+    has_status_change = original_state.original_financial_status != new_financial_status
+    orig_map = original_state.original_results or {}
+    all_keys = sorted(
+        {k for k in orig_map.keys() if not str(k).startswith("_") and isinstance(orig_map.get(k), dict)}
+        | {k for k in new_results.keys() if not str(k).startswith("_") and isinstance(new_results.get(k), dict)}
+    )
+
+    service_diffs: dict[str, Any] = {}
+    has_financial_diff = False
+
+    for k in all_keys:
+        v_orig = orig_map.get(k)
+        v_new = new_results.get(k)
+        if not v_orig and v_new:
+            has_financial_diff = True
+            service_diffs[k] = {
+                "action": "SERVICE_ADDED",
+                "recalculated_amount": _extract_service_amount(v_new),
+                "recalculated_status": v_new.get("status"),
+            }
+        elif v_orig and not v_new:
+            has_financial_diff = True
+            service_diffs[k] = {
+                "action": "SERVICE_REMOVED",
+                "original_amount": _extract_service_amount(v_orig),
+                "original_status": v_orig.get("status"),
+            }
+        elif v_orig and v_new:
+            amt_orig = _extract_service_amount(v_orig)
+            amt_new = _extract_service_amount(v_new)
+            diff_amount = round(amt_new - amt_orig, 2)
+            st_orig = str(v_orig.get("status") or "").strip().upper()
+            st_new = str(v_new.get("status") or "").strip().upper()
+            if abs(diff_amount) > 0.009 or st_orig != st_new:
+                if abs(diff_amount) > 0.009:
+                    has_financial_diff = True
+                service_diffs[k] = {
+                    "original_amount": amt_orig,
+                    "recalculated_amount": amt_new,
+                    "delta_diff_cop": diff_amount,
+                    "original_status": st_orig,
+                    "recalculated_status": st_new,
+                }
+
+    if has_status_change:
+        primary_root_cause = "RECALCULATION_STATUS_CHANGE"
+    elif has_financial_diff:
+        primary_root_cause = "RECALCULATION_FINANCIAL_DIFFERENCE"
+    else:
+        primary_root_cause = "NO_DIFFERENCE"
+
+    payload = {
+        "initial_calculation": False,
+        "original_comparison_id": original_state.comparison_id,
+        "original_lifecycle_status": original_state.original_lifecycle_status,
+        "original_financial_status": original_state.original_financial_status,
+        "recalculated_financial_status": new_financial_status,
+        "original_engine_version": original_state.original_engine_version,
+        "original_configuration_fingerprint": original_state.original_configuration_fingerprint,
+        "has_financial_status_change": has_status_change,
+        "has_financial_difference": has_financial_diff,
+        "services_with_differences": service_diffs,
+    }
+    return (has_status_change, has_financial_diff, payload, primary_root_cause)
+
+
 class CalculateComparisonUseCase:
     """Caso de uso para correr de forma transaccional la conciliación extremo a extremo."""
 
@@ -153,33 +428,39 @@ class CalculateComparisonUseCase:
     async def execute(self, comparison_id: UUID) -> ComparisonDTO:
         logger.info(f"CalculateComparisonUseCase | starting calculation for comparison_id={comparison_id}")
         start_time = datetime.now(timezone.utc)
+        with comparison_execution_locks.acquire(comparison_id, operation="recalculation"):
+            return await self._execute_locked(comparison_id, start_time)
 
-        # 1. Recuperar comparación
-        comp_res = await self.session.execute(
-            select(ComparisonModel).where(
-                ComparisonModel.id == comparison_id,
-                ComparisonModel.is_deleted.is_(False)
-            )
+    async def _execute_locked(self, comparison_id: UUID, start_time: datetime) -> ComparisonDTO:
+        # 1. Bloquear fila y recuperar comparación persistida activa
+        comp = await lock_and_load_active_comparison(
+            self.session, comparison_id, operation="recalculation"
         )
-        comp = comp_res.scalar_one_or_none()
         if not comp:
+            await rollback_if_in_transaction(self.session)
             raise ValueError(f"Comparación {comparison_id} no encontrada o fue eliminada.")
 
-        # 2. Cargar los archivos asociados
-        files_res = await self.session.execute(
-            select(UploadedFileModel).where(UploadedFileModel.comparison_id == comparison_id)
-        )
-        files = files_res.scalars().all()
+        # 2. Validar elegibilidad del ciclo de vida mediante política autoritativa
+        try:
+            ComparisonLifecyclePolicy.assert_can_calculate(comparison_id, comp.status)
 
-        file_map = {f.file_type: f.file_path for f in files}
-        required_types = ["PREFACTURA_PREV", "PREFACTURA_CURR", "BACKUP_JD"]
-        missing = [t for t in required_types if t not in file_map]
-        if missing:
-            raise ValueError(f"Faltan archivos requeridos para iniciar la conciliación: {', '.join(missing)}")
+            # Validar archivos requeridos antes de iniciar cualquier procesamiento o mutación
+            files_res = await self.session.execute(
+                select(UploadedFileModel).where(UploadedFileModel.comparison_id == comparison_id)
+            )
+            files = files_res.scalars().all()
 
-        # 3. Colocar en estado PROCESANDO
-        comp.status = ComparisonStatusEnum.PROCESANDO
-        await self.session.flush()
+            file_map = {f.file_type: f.file_path for f in files}
+            required_types = ["PREFACTURA_PREV", "PREFACTURA_CURR", "BACKUP_JD"]
+            missing = [t for t in required_types if t not in file_map]
+            if missing:
+                raise ValueError(f"Faltan archivos requeridos para iniciar la conciliación: {', '.join(missing)}")
+        except Exception:
+            await rollback_if_in_transaction(self.session)
+            raise
+
+        # 3. Capturar estado original inmutable antes de ejecutar cálculo o modificar la comparación
+        original_state = capture_original_comparison_state(comp)
 
         try:
             # 4. Parsear archivos usando el motor de excel (con resolución robusta de rutas)
@@ -333,7 +614,36 @@ class CalculateComparisonUseCase:
                 rounding_scale=0.00
             )
 
-            # 6. Actualizar métricas y resultados de la comparación con snapshot inmutable
+            # 5. Validar el nuevo resultado producido por el motor
+            if not isinstance(results_dict, dict):
+                raise ValueError("El motor de cálculo retornó una estructura de resultados inválida.")
+
+            service_entries = [
+                (k, v) for k, v in results_dict.items()
+                if not str(k).startswith("_")
+            ]
+            for svc_key, svc_val in service_entries:
+                if not isinstance(svc_val, dict) or svc_val.get("status") not in {"PASS", "FAIL"}:
+                    raise ValueError(
+                        f"El servicio '{svc_key}' retornó un estado financiero inválido: {svc_val!r}"
+                    )
+
+            new_financial_status = "FAIL" if any(
+                svc_val.get("status") == "FAIL" for _, svc_val in service_entries
+            ) else "PASS"
+
+            (
+                has_status_change,
+                has_financial_diff,
+                differences_payload,
+                primary_root_cause,
+            ) = _compute_differences_versus_original(
+                original_state=original_state,
+                new_results=results_dict,
+                new_financial_status=new_financial_status,
+            )
+
+            # 6. Persistir resultado permitido de forma atómica con snapshot inmutable
             comp.results = {
                 **results_dict,
                 "_trace": trace_report,
@@ -343,13 +653,7 @@ class CalculateComparisonUseCase:
             comp.execution_time_seconds = int((datetime.now(timezone.utc) - start_time).total_seconds())
             comp.status = ComparisonStatusEnum.COMPLETADA
 
-            # 6b. Persistir Revalidación Baseline #1 en transacción atómica (Fase 8B)
-            overall_fin = "PASS"
-            for k, v in results_dict.items():
-                if not k.startswith("_") and isinstance(v, dict) and v.get("status") == "FAIL":
-                    overall_fin = "FAIL"
-                    break
-
+            # 7. Registrar evidencia de auditoría y línea base append-only usando el estado original capturado
             input_digest = compute_input_files_digest(calc_snapshot.files_snapshot)
             build_id = getattr(settings, "ENGINE_BUILD_ID", "") or os.environ.get("ENGINE_BUILD_ID") or "AUTHORITATIVE_HEAD"
 
@@ -371,6 +675,14 @@ class CalculateComparisonUseCase:
                 max_seq = max_seq_res.scalar() or 0
                 next_revalidation_number = int(max_seq) + 1
 
+                if original_state.had_prior_results:
+                    reason_text = (
+                        f"Recalculation of eligible comparison #{next_revalidation_number}; "
+                        f"original_fin={original_state.original_financial_status}, new_fin={new_financial_status}."
+                    )[:255]
+                else:
+                    reason_text = f"Baseline revalidation record #{next_revalidation_number} for newly calculated comparison."
+
                 baseline_reval = ComparisonRevalidationModel(
                     id=uuid.uuid4(),
                     comparison_id=comp.id,
@@ -389,22 +701,23 @@ class CalculateComparisonUseCase:
                     configuration_fingerprint=calc_snapshot.configuration_fingerprint,
                     input_files_digest=input_digest,
                     files_snapshot=calc_snapshot.files_snapshot,
-                    original_lifecycle_status=comp.status,
-                    recalculated_lifecycle_status="COMPLETADA",
-                    original_financial_status=overall_fin,
-                    recalculated_financial_status=overall_fin,
-                    has_financial_status_change=False,
-                    has_financial_difference=False,
+                    original_lifecycle_status=original_state.original_lifecycle_status,
+                    recalculated_lifecycle_status=ComparisonStatusEnum.COMPLETADA.value,
+                    original_financial_status=original_state.original_financial_status,
+                    recalculated_financial_status=new_financial_status,
+                    has_financial_status_change=has_status_change,
+                    has_financial_difference=has_financial_diff,
                     recalculated_results=results_dict,
-                    differences_versus_original={},
-                    primary_root_cause="NO_DIFFERENCE",
+                    differences_versus_original=differences_payload,
+                    primary_root_cause=primary_root_cause,
                     secondary_root_causes=[],
-                    revalidation_reason=f"Baseline revalidation record #{next_revalidation_number} for newly calculated comparison.",
+                    revalidation_reason=reason_text,
                     provenance="CALCULATE_COMPARISON_PIPELINE",
                 )
-                self.session.add(baseline_reval)
+                reval_repo = ComparisonRevalidationRepositoryImpl(self.session)
+                await reval_repo.create(baseline_reval)
 
-            # 7. Registrar log de éxito con resumen de trazabilidad y fingerprint
+            # Registrar log de éxito con resumen de trazabilidad y fingerprint
             trace_summary = trace_report["validacion_flujo"]
             audit_log = ComparisonLogModel(
                 id=uuid.uuid4(),
@@ -428,20 +741,9 @@ class CalculateComparisonUseCase:
             logger.info(f"CalculateComparisonUseCase | Finished successfully in {comp.execution_time_seconds}s (Fingerprint: {calc_snapshot.configuration_fingerprint})")
 
         except Exception as err:
-            logger.error(f"CalculateComparisonUseCase | Failed during conciliation: {err}")
-            comp.status = ComparisonStatusEnum.ERROR
-            
-            # Registrar log de error
-            audit_log = ComparisonLogModel(
-                id=uuid.uuid4(),
-                comparison_id=comparison_id,
-                event_type=LogEventTypeEnum.ERROR,
-                severity=LogSeverityEnum.ERROR,
-                message=f"Error crítico en el motor de cálculo: {str(err)}"
-            )
-            self.session.add(audit_log)
-            await self.session.commit()
-            raise err
+            logger.error(f"CalculateComparisonUseCase | Failed during conciliation (rolling back transaction): {err}")
+            await self.session.rollback()
+            raise
 
 
         await self.session.refresh(comp)

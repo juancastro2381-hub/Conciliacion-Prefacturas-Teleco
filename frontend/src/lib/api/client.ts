@@ -23,8 +23,13 @@ async function handleResponse<T>(response: Response): Promise<T> {
     let code: string | undefined;
     try {
       const errBody = await response.json();
-      detail = errBody.detail ?? detail;
-      code = errBody.code;
+      if (typeof errBody.detail === "string") {
+        detail = errBody.detail;
+      } else if (errBody.detail && typeof errBody.detail === "object") {
+        detail = errBody.detail.message ?? detail;
+        code = errBody.detail.error_code ?? errBody.code;
+      }
+      code = code ?? errBody.code;
     } catch {
       // No JSON body
     }

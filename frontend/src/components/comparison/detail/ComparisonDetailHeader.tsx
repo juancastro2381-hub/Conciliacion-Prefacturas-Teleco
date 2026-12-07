@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, RefreshCw, Download, Play, Loader2 } from "lucide-react";
+import { ArrowLeft, RefreshCw, Download, Play, Loader2, Lock } from "lucide-react";
 import { Comparison, ComparisonStatus } from "@/types/comparison";
 import { ROUTES } from "@/lib/constants/routes";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
@@ -61,20 +61,43 @@ export function ComparisonDetailHeader({
       </div>
 
       <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-        {/* Botón único de Ejecutar / Recalcular Conciliación en el Header (cuando los archivos están cargados) */}
-        {hasAllFiles && onRefresh && (
+        {/* Botón de Ejecución o Estado Bloqueado según ciclo de vida autoritativo */}
+        {comparison.status === ComparisonStatus.COMPLETADA ? (
           <button
-            onClick={onRefresh}
-            disabled={isRefreshing}
-            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs disabled:opacity-50 hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+            type="button"
+            disabled
+            title="Comparación histórica cerrada. El recálculo ordinario está bloqueado."
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-muted text-muted-foreground border border-border font-bold px-4 py-2 rounded-lg text-body-sm cursor-not-allowed opacity-80"
           >
-            {isRefreshing ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Play className="h-3.5 w-3.5 fill-current" />
-            )}
-            {comparison.status === ComparisonStatus.COMPLETADA ? "Recalcular" : "Ejecutar Conciliación"}
+            <Lock className="h-3.5 w-3.5" />
+            Histórico Cerrado
           </button>
+        ) : comparison.status === ComparisonStatus.PROCESANDO ? (
+          <button
+            type="button"
+            disabled
+            title="Comparación actualmente en procesamiento."
+            className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-muted text-muted-foreground border border-border font-bold px-4 py-2 rounded-lg text-body-sm cursor-not-allowed opacity-80"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Procesando...
+          </button>
+        ) : (
+          hasAllFiles &&
+          onRefresh && (
+            <button
+              onClick={onRefresh}
+              disabled={isRefreshing}
+              className="w-full sm:w-auto flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-4 py-2 rounded-lg text-body-sm transition-all shadow-xs disabled:opacity-50 hover:scale-[1.01] active:scale-[0.99] cursor-pointer"
+            >
+              {isRefreshing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Play className="h-3.5 w-3.5 fill-current" />
+              )}
+              Ejecutar Conciliación
+            </button>
+          )
         )}
 
         {comparison.status === ComparisonStatus.COMPLETADA && (

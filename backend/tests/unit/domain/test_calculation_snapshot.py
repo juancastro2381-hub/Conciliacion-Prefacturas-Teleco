@@ -177,23 +177,23 @@ def test_legacy_comparison_snapshot_fallback():
     assert snapshot_data.get("engine_version", "UNKNOWN — legacy comparison") == "UNKNOWN — legacy comparison"
 
 
-def test_engine_version_1_1_0_and_knowledge_registry_in_snapshot():
-    """Regresión: v1.1.0 expone la versión del motor y la versión de la base de conocimiento en snapshot y fingerprint."""
-    assert SYSTEM_ENGINE_VERSION == "1.1.0"
-    assert SYSTEM_KNOWLEDGE_REGISTRY_VERSION == "1.0.0"
+def test_engine_version_and_knowledge_registry_in_snapshot():
+    """Regresión: v1.2.0 expone la versión del motor y la versión 1.1.0 de la base de conocimiento en snapshot y fingerprint."""
+    assert SYSTEM_ENGINE_VERSION == "1.2.0"
+    assert SYSTEM_KNOWLEDGE_REGISTRY_VERSION == "1.1.0"
 
     snapshot = build_calculation_snapshot(
-        comparison_id="2ee409d2-6f3b-489c-8d9c-a492c3cf9592",
-        provider="CW",
-        previous_period="2026-07",
-        current_period="2026-08",
+        comparison_id="0cd0ae66-2d73-4eef-ae8e-fcf9434ad7d9",
+        provider="UFINET",
+        previous_period="2026-08",
+        current_period="2026-09",
         annual_ipc_rate=0.0,
     )
-    assert snapshot.engine_version == "1.1.0"
-    assert snapshot.knowledge_registry_version == "1.0.0"
+    assert snapshot.engine_version == "1.2.0"
+    assert snapshot.knowledge_registry_version == "1.1.0"
     snap_dict = snapshot.to_dict()
-    assert snap_dict["engine_version"] == "1.1.0"
-    assert snap_dict["knowledge_registry_version"] == "1.0.0"
+    assert snap_dict["engine_version"] == "1.2.0"
+    assert snap_dict["knowledge_registry_version"] == "1.1.0"
 
     cfg_v1_0 = {
         "engine_version": "1.0.0",
@@ -213,11 +213,11 @@ def test_engine_version_1_1_0_and_knowledge_registry_in_snapshot():
         "current_period": "2026-08",
     }
     cfg_v1_1 = dict(cfg_v1_0, engine_version="1.1.0")
-    cfg_kb_v1_1 = dict(cfg_v1_1, knowledge_registry_version="1.1.0")
+    cfg_v1_2 = dict(cfg_v1_1, engine_version="1.2.0", knowledge_registry_version="1.1.0")
 
     fp_v1_0 = compute_configuration_fingerprint(cfg_v1_0)
     fp_v1_1 = compute_configuration_fingerprint(cfg_v1_1)
-    fp_kb_v1_1 = compute_configuration_fingerprint(cfg_kb_v1_1)
+    fp_v1_2 = compute_configuration_fingerprint(cfg_v1_2)
 
     assert fp_v1_0 != fp_v1_1, "Bump de engine_version debe modificar el configuration_fingerprint"
-    assert fp_v1_1 != fp_kb_v1_1, "Cambio en knowledge_registry_version debe modificar el configuration_fingerprint"
+    assert fp_v1_1 != fp_v1_2, "Bump v1.2.0 + KB 1.1.0 debe generar un fingerprint distinto e inmutable"

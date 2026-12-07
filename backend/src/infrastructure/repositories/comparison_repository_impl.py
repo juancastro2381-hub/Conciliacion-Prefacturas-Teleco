@@ -14,6 +14,12 @@ from src.domain.entities.comparison import Comparison
 from src.domain.enums.comparison_status_enum import ComparisonStatusEnum
 from src.domain.enums.provider_enum import ProviderEnum
 from src.domain.repositories.comparison_repository import ComparisonRepository
+from src.domain.services.comparison_lifecycle_policy import (
+    ComparisonLifecyclePolicy,
+    comparison_execution_locks,
+    lock_and_load_active_comparison,
+    rollback_if_in_transaction,
+)
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 
 logger = logging.getLogger(__name__)
@@ -92,50 +98,66 @@ class ComparisonRepositoryImpl(ComparisonRepository):
         return items, total
 
     async def update(self, entity: Comparison) -> Comparison:
-        """Actualiza una comparación existente."""
-        result = await self.session.execute(
-            select(ComparisonModel).where(ComparisonModel.id == entity.id)
-        )
-        model = result.scalar_one_or_none()
-        if not model:
-            raise ValueError(f"Comparison {entity.id} not found")
+        """Actualiza una comparación existente validando bloqueo de fila y política del ciclo de vida."""
+        with comparison_execution_locks.acquire(entity.id, operation="comparison_update"):
+            model = await lock_and_load_active_comparison(
+                self.session, entity.id, operation="comparison_update"
+            )
+            if not model:
+                await rollback_if_in_transaction(self.session)
+                raise ValueError(f"Comparison {entity.id} not found")
 
-        model.name = entity.name
-        model.provider = entity.provider.value
-        model.month_previous = entity.month_previous
-        model.month_current = entity.month_current
-        model.status = entity.status.value
-        model.version = entity.version
-        model.is_deleted = entity.is_deleted
-        model.deleted_at = entity.deleted_at
-        model.completed_at = entity.completed_at
-        model.execution_time_seconds = entity.execution_time_seconds
+            try:
+                ComparisonLifecyclePolicy.assert_can_update(entity.id, model.status)
 
-        await self.session.commit()
-        await self.session.refresh(model)
-        return self._to_entity(model)
+                model.name = entity.name
+                model.provider = entity.provider.value
+                model.month_previous = entity.month_previous
+                model.month_current = entity.month_current
+                model.status = entity.status.value
+                model.version = entity.version
+                model.is_deleted = entity.is_deleted
+                model.deleted_at = entity.deleted_at
+                model.completed_at = entity.completed_at
+                model.execution_time_seconds = entity.execution_time_seconds
+
+                await self.session.commit()
+            except Exception:
+                await rollback_if_in_transaction(self.session)
+                raise
+
+            await self.session.refresh(model)
+            return self._to_entity(model)
 
     async def delete(self, id: UUID) -> bool:
         """Alias de soft_delete — nunca elimina físicamente."""
         return await self.soft_delete(id)
 
     async def soft_delete(self, id: UUID) -> bool:
-        """Marca is_deleted=TRUE, deleted_at=now(). Retorna False si no existe."""
-        result = await self.session.execute(
-            select(ComparisonModel).where(
-                ComparisonModel.id == id,
-                ComparisonModel.is_deleted.is_(False),
+        """
+        Marca is_deleted=TRUE y deleted_at=now() únicamente si la comparación es mutable
+        (BORRADOR / ERROR). Rechaza COMPLETADA y PROCESANDO bajo bloqueo exclusivo.
+        Retorna False si no existe o ya estaba eliminada.
+        """
+        with comparison_execution_locks.acquire(id, operation="soft_delete"):
+            model = await lock_and_load_active_comparison(
+                self.session, id, operation="soft_delete"
             )
-        )
-        model = result.scalar_one_or_none()
-        if not model:
-            return False
+            if not model:
+                await rollback_if_in_transaction(self.session)
+                return False
 
-        model.is_deleted = True
-        model.deleted_at = datetime.now(timezone.utc)
-        await self.session.commit()
-        logger.debug(f"ComparisonRepo | soft deleted id={id}")
-        return True
+            try:
+                ComparisonLifecyclePolicy.assert_can_delete(id, model.status)
+                model.is_deleted = True
+                model.deleted_at = datetime.now(timezone.utc)
+                await self.session.commit()
+            except Exception:
+                await rollback_if_in_transaction(self.session)
+                raise
+
+            logger.debug(f"ComparisonRepo | soft deleted id={id}")
+            return True
 
     # ------------------------------------------------------------------ #
     #  Mappers Entity ↔ Model                                              #

@@ -3,15 +3,26 @@ UploadComparisonFileUseCase — Registrar y guardar un archivo prefactura o back
 """
 import logging
 import os
+import shutil
+import tempfile
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
 from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.infrastructure.database.models.comparison_model import ComparisonModel
 from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.domain.enums.log_event_type_enum import LogEventTypeEnum
 from src.domain.enums.log_severity_enum import LogSeverityEnum
+from src.domain.services.calculation_snapshot import compute_file_sha256
+from src.domain.services.comparison_lifecycle_policy import (
+    ComparisonLifecyclePolicy,
+    comparison_execution_locks,
+    lock_and_load_active_comparison,
+    rollback_if_in_transaction,
+)
 from src.application.dtos.uploaded_file_dto import UploadedFileDTO
 
 logger = logging.getLogger(__name__)
@@ -30,83 +41,186 @@ class UploadComparisonFileUseCase:
         file_name: str,
         file_path: str,
         file_size: int,
+        staging_file_path: Optional[str] = None,
     ) -> UploadedFileDTO:
         logger.info(f"UploadComparisonFileUseCase | comparison_id={comparison_id} | type={file_type} | file={file_name}")
 
-        # 1. Verificar que la comparación exista
-        comp_res = await self.session.execute(
-            select(ComparisonModel).where(
-                ComparisonModel.id == comparison_id,
-                ComparisonModel.is_deleted.is_(False)
+        with comparison_execution_locks.acquire(comparison_id, operation="file_upload"):
+            # 1. Bloquear fila y verificar que la comparación exista y sea mutable
+            comp = await lock_and_load_active_comparison(
+                self.session, comparison_id, operation="file_upload"
             )
-        )
-        comp = comp_res.scalar_one_or_none()
-        if not comp:
-            raise ValueError(f"Comparación {comparison_id} no encontrada o fue eliminada.")
+            if not comp:
+                await rollback_if_in_transaction(self.session)
+                raise ValueError(f"Comparación {comparison_id} no encontrada o fue eliminada.")
 
-        # 2. Buscar si ya existe un archivo de este tipo cargado para esta comparación
-        existing_res = await self.session.execute(
-            select(UploadedFileModel).where(
-                UploadedFileModel.comparison_id == comparison_id,
-                UploadedFileModel.file_type == file_type
-            )
-        )
-        existing_file = existing_res.scalar_one_or_none()
+            try:
+                ComparisonLifecyclePolicy.assert_can_mutate_files(
+                    comparison_id=comparison_id,
+                    status_val=comp.status,
+                    operation="file_upload",
+                )
+            except Exception:
+                await rollback_if_in_transaction(self.session)
+                raise
 
-        if existing_file:
-            # Eliminar archivo antiguo físicamente si existe
-            old_path = existing_file.file_path
-            if old_path and os.path.exists(old_path) and old_path != file_path:
+            temp_dest_path: Optional[str] = None
+            backup_path: Optional[str] = None
+            replaced_target = False
+            committed = False
+            old_path: Optional[str] = None
+            upload_timestamp = datetime.now(timezone.utc)
+
+            # ----------------- FASE PRE-COMMIT ----------------- #
+            try:
+                # 2. Preparar archivo en el mismo filesystem antes de tocar file_path
+                if staging_file_path:
+                    dest_dir = os.path.dirname(file_path) or "."
+                    os.makedirs(dest_dir, exist_ok=True)
+                    tmp_fd, temp_dest_path = tempfile.mkstemp(
+                        dir=dest_dir, prefix=".teleco_tmp_", suffix=".xlsx"
+                    )
+                    os.close(tmp_fd)
+                    shutil.copyfile(staging_file_path, temp_dest_path)
+                    new_checksum = compute_file_sha256(temp_dest_path)
+
+                    if os.path.exists(file_path):
+                        bak_fd, backup_path = tempfile.mkstemp(
+                            dir=dest_dir, prefix=".teleco_bak_", suffix=".xlsx"
+                        )
+                        os.close(bak_fd)
+                        shutil.copy2(file_path, backup_path)
+
+                    os.replace(temp_dest_path, file_path)
+                    temp_dest_path = None
+                    replaced_target = True
+                else:
+                    new_checksum = (
+                        compute_file_sha256(file_path)
+                        if file_path and os.path.exists(file_path)
+                        else None
+                    )
+
+                # 3. Buscar si ya existe un archivo de este tipo cargado para esta comparación
+                existing_res = await self.session.execute(
+                    select(UploadedFileModel).where(
+                        UploadedFileModel.comparison_id == comparison_id,
+                        UploadedFileModel.file_type == file_type
+                    )
+                )
+                existing_file = existing_res.scalar_one_or_none()
+
+                if existing_file:
+                    old_path = existing_file.file_path
+                    existing_file.file_name = file_name
+                    existing_file.original_file_name = file_name
+                    existing_file.file_path = file_path
+                    existing_file.file_size = file_size
+                    existing_file.checksum = new_checksum
+                    existing_file.storage_type = "LOCAL"
+                    existing_file.uploaded_at = upload_timestamp
+
+                    db_file = existing_file
+                    logger.info(f"UploadComparisonFileUseCase | Overwriting existing file | ID={db_file.id}")
+                else:
+                    db_file = UploadedFileModel(
+                        id=uuid.uuid4(),
+                        comparison_id=comparison_id,
+                        file_type=file_type,
+                        file_name=file_name,
+                        original_file_name=file_name,
+                        file_path=file_path,
+                        file_size=file_size,
+                        checksum=new_checksum,
+                        storage_type="LOCAL",
+                        uploaded_at=upload_timestamp,
+                    )
+                    self.session.add(db_file)
+                    logger.info("UploadComparisonFileUseCase | Creating new file entry")
+
+                await self.session.flush()
+
+                # 4. Registrar log de auditoría
+                audit_log = ComparisonLogModel(
+                    id=uuid.uuid4(),
+                    comparison_id=comparison_id,
+                    event_type=LogEventTypeEnum.FILE_UPLOADED,
+                    severity=LogSeverityEnum.INFO,
+                    message=f"Archivo cargado exitosamente: {file_name} ({file_type})"
+                )
+                self.session.add(audit_log)
+
+                await self.session.commit()
+                committed = True
+
+                dto_snapshot = UploadedFileDTO(
+                    id=db_file.id,
+                    comparison_id=db_file.comparison_id,
+                    file_type=db_file.file_type,
+                    file_name=db_file.file_name,
+                    original_file_name=db_file.original_file_name,
+                    file_path=db_file.file_path,
+                    file_size=db_file.file_size,
+                    storage_type=db_file.storage_type,
+                    uploaded_at=db_file.uploaded_at or upload_timestamp,
+                )
+            except Exception:
+                if not committed:
+                    await rollback_if_in_transaction(self.session)
+                    if temp_dest_path and os.path.exists(temp_dest_path):
+                        try:
+                            os.remove(temp_dest_path)
+                        except Exception as tmp_err:
+                            logger.warning(f"UploadComparisonFileUseCase | Failed to cleanup temp file {temp_dest_path}: {tmp_err}")
+                    if replaced_target:
+                        if backup_path and os.path.exists(backup_path):
+                            try:
+                                os.replace(backup_path, file_path)
+                                backup_path = None
+                            except Exception as restore_err:
+                                logger.warning(f"UploadComparisonFileUseCase | Failed to restore backup {backup_path}: {restore_err}")
+                        elif os.path.exists(file_path):
+                            try:
+                                os.remove(file_path)
+                            except Exception as remove_err:
+                                logger.warning(f"UploadComparisonFileUseCase | Failed to remove uncommitted file {file_path}: {remove_err}")
+                    elif backup_path and os.path.exists(backup_path):
+                        try:
+                            os.remove(backup_path)
+                        except Exception as bak_err:
+                            logger.warning(f"UploadComparisonFileUseCase | Failed to cleanup unused backup {backup_path}: {bak_err}")
+                raise
+
+            # ----------------- FASE POST-COMMIT ----------------- #
+            # DB ya fue confirmada: nunca ejecutar rollback ni revertir/borrar el archivo confirmado.
+            if backup_path and os.path.exists(backup_path):
+                try:
+                    os.remove(backup_path)
+                except Exception as cleanup_err:
+                    logger.warning(f"UploadComparisonFileUseCase | Post-commit cleanup failed for backup {backup_path}: {cleanup_err}")
+
+            if old_path and os.path.exists(old_path) and os.path.abspath(old_path) != os.path.abspath(file_path):
                 try:
                     os.remove(old_path)
                 except Exception as cleanup_err:
-                    logger.warning(f"UploadComparisonFileUseCase | Failed to delete old file {old_path}: {cleanup_err}")
-            
-            # Actualizar registro
-            existing_file.file_name = file_name
-            existing_file.original_file_name = file_name
-            existing_file.file_path = file_path
-            existing_file.file_size = file_size
-            existing_file.storage_type = "LOCAL"
-            
-            db_file = existing_file
-            logger.info(f"UploadComparisonFileUseCase | Overwriting existing file | ID={db_file.id}")
-        else:
-            # Crear nuevo registro
-            db_file = UploadedFileModel(
-                comparison_id=comparison_id,
-                file_type=file_type,
-                file_name=file_name,
-                original_file_name=file_name,
-                file_path=file_path,
-                file_size=file_size,
-                storage_type="LOCAL"
-            )
-            self.session.add(db_file)
-            logger.info("UploadComparisonFileUseCase | Creating new file entry")
+                    logger.warning(f"UploadComparisonFileUseCase | Post-commit cleanup failed for old file {old_path}: {cleanup_err}")
 
-        await self.session.flush()
-
-        # 3. Registrar log de auditoría
-        audit_log = ComparisonLogModel(
-            comparison_id=comparison_id,
-            event_type=LogEventTypeEnum.FILE_UPLOADED,
-            severity=LogSeverityEnum.INFO,
-            message=f"Archivo cargado exitosamente: {file_name} ({file_type})"
-        )
-        self.session.add(audit_log)
-
-        await self.session.commit()
-        await self.session.refresh(db_file)
-
-        return UploadedFileDTO(
-            id=db_file.id,
-            comparison_id=db_file.comparison_id,
-            file_type=db_file.file_type,
-            file_name=db_file.file_name,
-            original_file_name=db_file.original_file_name,
-            file_path=db_file.file_path,
-            file_size=db_file.file_size,
-            storage_type=db_file.storage_type,
-            uploaded_at=db_file.uploaded_at
-        )
+            try:
+                await self.session.refresh(db_file)
+                return UploadedFileDTO(
+                    id=db_file.id,
+                    comparison_id=db_file.comparison_id,
+                    file_type=db_file.file_type,
+                    file_name=db_file.file_name,
+                    original_file_name=db_file.original_file_name,
+                    file_path=db_file.file_path,
+                    file_size=db_file.file_size,
+                    storage_type=db_file.storage_type,
+                    uploaded_at=db_file.uploaded_at,
+                )
+            except Exception as refresh_err:
+                logger.warning(
+                    f"UploadComparisonFileUseCase | Post-commit refresh failed for file id={dto_snapshot.id} "
+                    f"(DB commit and stored file remain intact): {refresh_err}"
+                )
+                return dto_snapshot

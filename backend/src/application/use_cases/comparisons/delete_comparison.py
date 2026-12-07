@@ -6,6 +6,10 @@ import logging
 from uuid import UUID
 
 from src.domain.repositories.comparison_repository import ComparisonRepository
+from src.domain.services.comparison_lifecycle_policy import (
+    ComparisonLifecyclePolicy,
+    comparison_execution_locks,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +25,18 @@ class DeleteComparisonUseCase:
 
     async def execute(self, comparison_id: UUID) -> bool:
         logger.info(f"DeleteComparisonUseCase | id={comparison_id}")
-        result = await self.repository.soft_delete(comparison_id)
+        from src.infrastructure.repositories.comparison_repository_impl import ComparisonRepositoryImpl
+
+        if isinstance(self.repository, ComparisonRepositoryImpl):
+            result = await self.repository.soft_delete(comparison_id)
+        else:
+            with comparison_execution_locks.acquire(comparison_id, operation="soft_delete"):
+                existing = await self.repository.get_active_by_id(comparison_id)
+                if not existing:
+                    return False
+                ComparisonLifecyclePolicy.assert_can_delete(comparison_id, existing.status)
+                result = await self.repository.soft_delete(comparison_id)
+
         if result:
             logger.info(f"DeleteComparisonUseCase | Soft deleted | id={comparison_id}")
         else:

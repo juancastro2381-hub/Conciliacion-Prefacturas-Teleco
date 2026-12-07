@@ -67,8 +67,14 @@ export function ComparisonDetailFiles({
       notify.success(`Archivo para "${fileType}" subido exitosamente.`);
       onUploadSuccess();
     } catch (err: any) {
-      console.error(err);
-      notify.error(err.detail || "Falla al subir el archivo.");
+      const msg =
+        typeof err?.detail === "string"
+          ? err.detail
+          : "No fue posible modificar el archivo por restricciones del ciclo de vida.";
+      notify.error(msg);
+      if (err?.status === 409) {
+        onUploadSuccess();
+      }
     } finally {
       setUploadingType(null);
       event.target.value = "";
@@ -92,6 +98,17 @@ export function ComparisonDetailFiles({
           {filesMap.size} de 3 cargados
         </span>
       </div>
+
+      {comparison.status === ComparisonStatus.COMPLETADA && (
+        <p className="text-caption text-muted-foreground bg-muted/40 border border-border/50 rounded-md px-3 py-2">
+          Comparación histórica cerrada: los archivos originales son inmutables y solo están disponibles para descarga.
+        </p>
+      )}
+      {comparison.status === ComparisonStatus.PROCESANDO && (
+        <p className="text-caption text-muted-foreground bg-muted/40 border border-border/50 rounded-md px-3 py-2">
+          Cálculo en proceso: carga y reemplazo de archivos bloqueados temporalmente.
+        </p>
+      )}
 
       <div className="space-y-3">
         {fileConfigs.map((cfg) => {

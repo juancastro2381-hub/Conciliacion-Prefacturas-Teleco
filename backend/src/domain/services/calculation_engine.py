@@ -25,80 +25,26 @@ from src.domain.services.reconciliation_knowledge import (
     KNOWLEDGE_REGISTRY_VERSION,
     _coerce_date,
     evaluate_billing_commencement_rule,
+    evaluate_cross_period_remapping,
+    evaluate_duplicate_activation_conflict,
+    evaluate_missing_operational_evidence,
+    evaluate_new_service_day1_commencement,
+    evaluate_unmapped_backup_record,
+)
+from src.domain.services.infrastructure_identity import (
+    InfrastructureIdentityResolver,
+    canonicalize_infrastructure_key,
 )
 
 
 def map_infrastructure_type(provider: ProviderEnum, backup_desc: str) -> str:
     """
-    Normaliza y mapea la descripción del servicio del Backup a los nombres
-    de infraestructura de las prefacturas.
+    Normaliza y mapea la descripción del servicio del Backup hacia la identidad
+    canónica de infraestructura (KB-R-009), aislando capacidades de rack (7, 21, 42 UR).
     """
-    desc = backup_desc.upper()
-    if provider == ProviderEnum.CLARO_FIJO:
-        if "DATOS" in desc:
-            return "SERVICIO DE DATOS"
-        if "VOZ" in desc:
-            return "SERVICIO DE VOZ"
-        if "MIXTO" in desc:
-            return "SERVICIO MIXTO (VOZ - DATOS)"
-        if "VIDEO" in desc:
-            return "SERVICIO DE VIDEO"
-        if "INTERWAN" in desc:
-            return "SERVICIO DE INTERWAN"
-        if "PUERTO" in desc:
-            return "SERVICIO DE PUERTO ÓPTICO"
-        if "RACK" in desc or "42UR" in desc or "42 UR" in desc:
-            return "42 UNIDADES DE RACK"
-        if "FIBRA" in desc and ("TV" in desc or "TELEVISION" in desc or "TELEVISION" in desc or "TELEVISIÓN" in desc):
-            return "FIBRA ÓPTICA TV"
-        if "FIBRA" in desc:
-            return "FIBRA ÓPTICA"
-    elif provider == ProviderEnum.CW:
-        if "DATOS" in desc:
-            return "DATOS"
-        if "INTERWAN" in desc:
-            return "INTERWAN"
-        if "VIDEO" in desc:
-            return "VIDEO"
-        if "VOZ" in desc:
-            return "VOZ"
-        if "MIXTO" in desc:
-            return "MIXTO"
-        if "PUERTO" in desc:
-            return "SERVICIO DE PUERTO ÓPTICO"
-        if "RACK" in desc or "7UR" in desc or "7 UR" in desc:
-            return "7 UNIDADES DE RACK"
-        if "FIBRA" in desc:
-            return "FIBRA ÓPTICA"
-    elif provider == ProviderEnum.MOVISTAR_FIJO:
-        if "DATOS" in desc:
-            return "SERVICIO DE DATOS"
-        if "INTERWAN" in desc:
-            return "SERVICIO DE INTERWAN"
-        if "VIDEO" in desc:
-            return "SERVICIO DE VIDEO"
-        if "VOZ" in desc:
-            return "SERVICIO DE VOZ"
-        if "MIXTO" in desc:
-            return "SERVICIO MIXTO (VOZ - DATOS)"
-        if "RACK" in desc or "UR" in desc:
-            if "21" in desc:
-                return "21 UNIDADES DE RACK"
-            if "42" in desc:
-                return "42 UNIDADES DE RACK"
-            return "7 UNIDADES DE RACK"
-    elif provider == ProviderEnum.UFINET:
-        if "DATOS" in desc:
-            return "SERVICIO DE DATOS"
-        if "INTERWAN" in desc:
-            return "SERVICIO DE INTERWAN"
-        if "VIDEO" in desc:
-            return "SERVICIO DE VIDEO"
-        if "VOZ" in desc:
-            return "SERVICIO DE VOZ"
-        if "RACK" in desc or "42UR" in desc or "42 UR" in desc:
-            return "42 UNIDADES DE RACK"
-            
+    canonical_key, method, _ = canonicalize_infrastructure_key(provider, backup_desc)
+    if method in ("CANONICAL_RACK_CAPACITY", "CANONICAL_SERVICE_FAMILY"):
+        return canonical_key
     return backup_desc
 
 
@@ -199,74 +145,166 @@ def calculate_conciliation_for_provider(
     """
     Calcula el resultado de la conciliación de doble mes para un proveedor específico.
     """
-    # 1. Obtener las contraprestaciones del mes actual y anterior
+    # 1. Obtener las contraprestaciones del mes actual y anterior (ancladas al resumen vía KB-R-009)
+    resolver = InfrastructureIdentityResolver(
+        provider=provider,
+        prefactura_prev_services=prefactura_prev_services,
+        prefactura_curr_services=prefactura_curr_services,
+        defined_services=get_defined_services_for_provider(provider),
+    )
+
     contraprestaciones = {}
     contraprestaciones_prev = {}
     prev_totals = {}
     curr_totals = {}
     prev_quantities = {}
     curr_quantities = {}
+    prev_summary_infras_set: set[str] = set()
+    curr_summary_infras_set: set[str] = set()
 
     for s in prefactura_prev_services:
-        infra = normalize_name(s["infraestructura"])
+        infra = resolver.resolve(s["infraestructura"]).display_key
+        prev_summary_infras_set.add(infra)
         prev_totals[infra] = s["total_55"]
         contraprestaciones_prev[infra] = s["contraprestacion"]
         prev_quantities[infra] = s.get("cantidad", 0)
 
     for s in prefactura_curr_services:
-        infra = normalize_name(s["infraestructura"])
+        infra = resolver.resolve(s["infraestructura"]).display_key
+        curr_summary_infras_set.add(infra)
         contraprestaciones[infra] = s["contraprestacion"]
         curr_totals[infra] = s["total_55"]
         curr_quantities[infra] = s.get("cantidad", 0)
 
     # Si hay servicios en la prefactura anterior que no están en la actual, tomamos su contraprestación anterior
     for s in prefactura_prev_services:
-        infra = normalize_name(s["infraestructura"])
+        infra = resolver.resolve(s["infraestructura"]).display_key
         if infra not in contraprestaciones:
             contraprestaciones[infra] = s["contraprestacion"]
 
-    # 2. Filtrar los registros del backup pertenecientes a este proveedor
-    provider_records = []
-    for r in backup_records:
-        rec_prov = classify_provider(r["descripcion_servicio"], r["nombre_operador"])
-        if rec_prov == provider:
-            provider_records.append(r)
+    # 2. Filtrar los registros del backup pertenecientes a este proveedor (orden determinístico)
+    def _record_sort_key(rec: dict) -> tuple:
+        return (
+            str(rec.get("marquilla") or ""),
+            normalize_name(rec.get("descripcion_servicio") or ""),
+            str(_coerce_date(rec.get("fecha_inicio_servicio")) or ""),
+            str(_coerce_date(rec.get("fecha_inicio_facturacion")) or ""),
+            str(_coerce_date(rec.get("fecha_final_facturacion")) or ""),
+            normalize_name(rec.get("novedad") or ""),
+            int(rec.get("row_num") or 0),
+        )
 
-    # 3. Clasificar los registros del backup del mes actual (Abril)
-    # También mapeamos los detalles del mes anterior para comprobar reactivaciones/cambios de tarifa
+    provider_records = sorted(
+        [
+            r for r in backup_records
+            if classify_provider(r["descripcion_servicio"], r["nombre_operador"]) == provider
+        ],
+        key=_record_sort_key,
+    )
+
+    # 3. Clasificar los registros del backup del mes actual y validar detalles previos/actuales
     prev_details_map = {}
+    prev_by_marquilla: dict[str, set[str]] = {}
+    prev_raw_desc_by_marquilla: dict[str, set[str]] = {}
+    unmapped_detail_keys: set[tuple[str, str]] = set()
     for d in prefactura_prev_details:
         d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
         if d_prov == provider:
-            infra_key = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
+            res_d = resolver.resolve(d["descripcion_servicio"])
+            infra_key = res_d.display_key
             key = (d["marquilla"], infra_key)
             prev_details_map[key] = prev_details_map.get(key, 0.0) + d["total_55"]
+            prev_by_marquilla.setdefault(d["marquilla"], set()).add(infra_key)
+            prev_raw_desc_by_marquilla.setdefault(d["marquilla"], set()).add(str(d["descripcion_servicio"]))
+            if not res_d.is_mapped_to_summary:
+                unmapped_detail_keys.add((d["marquilla"], res_d.canonical_key))
 
     curr_details_map = {}
+    curr_by_marquilla: dict[str, set[str]] = {}
+    curr_raw_desc_by_marquilla: dict[str, set[str]] = {}
     for d in prefactura_curr_details:
         d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
         if d_prov == provider:
-            infra_key = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
+            res_d = resolver.resolve(d["descripcion_servicio"])
+            infra_key = res_d.display_key
             key = (d["marquilla"], infra_key)
             curr_details_map[key] = curr_details_map.get(key, 0.0) + d["total_55"]
+            curr_by_marquilla.setdefault(d["marquilla"], set()).add(infra_key)
+            curr_raw_desc_by_marquilla.setdefault(d["marquilla"], set()).add(str(d["descripcion_servicio"]))
+            if not res_d.is_mapped_to_summary:
+                unmapped_detail_keys.add((d["marquilla"], res_d.canonical_key))
 
     nov_curr_by_infra = {}  # infra -> list of records
     reconstructed_prev_activations = {}  # infra -> list of records
     human_review_flags_by_infra: dict[str, list[dict]] = {}
     kb_applied_by_infra: dict[str, list[dict]] = {}
     flagged_contradictory_keys: set[tuple[str, str]] = set()
+    unmapped_backup_flags: list[dict] = []
+
+    def _record_kb_application(target_infra: str, entry: dict) -> None:
+        bucket = kb_applied_by_infra.setdefault(target_infra, [])
+        if not any(e.get("marquilla") == entry.get("marquilla") and e.get("rule_id") == entry.get("rule_id") for e in bucket):
+            bucket.append(entry)
+
+    def _attach_provenance(rec_copy: dict, res_obj) -> dict:
+        rec_copy["_raw_descripcion_servicio"] = rec_copy.get("descripcion_servicio")
+        rec_copy["_canonical_infra"] = res_obj.canonical_key
+        rec_copy["_display_infra"] = res_obj.display_key
+        rec_copy["_mapping_method"] = res_obj.mapping_method
+        return rec_copy
 
     for r in provider_records:
-        infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+        res_inf = resolver.resolve(r["descripcion_servicio"])
+        infra = res_inf.display_key
         key = (r["marquilla"], infra)
 
         raw_serv_s3 = _coerce_date(r.get("fecha_inicio_servicio"))
         raw_fact_s3 = _coerce_date(r.get("fecha_inicio_facturacion"))
+        novedades_list = classify_novedades(r)
+
+        # W-03: Guardia unificada anti-tarjetas fantasma ($0.00 sin categoría en resúmenes) antes de evaluación por categoría
+        if resolver.is_phantom_zero_tariff(res_inf):
+            in_details = (r["marquilla"], res_inf.canonical_key) in unmapped_detail_keys or key in curr_details_map or key in prev_details_map
+            if raw_serv_s3 is not None and raw_fact_s3 is not None and raw_fact_s3 < raw_serv_s3:
+                unmapped_backup_flags.append(
+                    HumanReviewFlag(
+                        flag_code="UNMAPPED_CONTRADICTORY_DATES",
+                        marquilla=r["marquilla"],
+                        infraestructura=res_inf.canonical_key,
+                        rule_id="KB-R-011",
+                        rule_version="1.0.0",
+                        review_reason=(
+                            f"Registro no mapeado con tarifa $0.00 ('{r['descripcion_servicio']}') presenta fechas "
+                            f"contradictorias: facturación ({raw_fact_s3}) precede a servicio ({raw_serv_s3})."
+                        ),
+                        source_evidence={
+                            "raw_descripcion_servicio": r.get("descripcion_servicio"),
+                            "canonical_infra": res_inf.canonical_key,
+                            "fecha_inicio_servicio": str(raw_serv_s3),
+                            "fecha_inicio_facturacion": str(raw_fact_s3),
+                            "source_row_num": r.get("row_num"),
+                        },
+                    ).to_dict()
+                )
+            else:
+                unmapped_flag = evaluate_unmapped_backup_record(
+                    marquilla=r["marquilla"],
+                    raw_desc=r["descripcion_servicio"],
+                    canonical_key=res_inf.canonical_key,
+                    novedades_list=novedades_list,
+                    in_prefactura_details=in_details,
+                    valor_total_servicio=float(r.get("valor_total_servicio") or 0.0),
+                )
+                if unmapped_flag is not None:
+                    unmapped_backup_flags.append(unmapped_flag.to_dict())
+            continue
+
         if raw_serv_s3 is not None and raw_fact_s3 is not None and raw_fact_s3 < raw_serv_s3:
             if key not in flagged_contradictory_keys:
                 flagged_contradictory_keys.add(key)
                 human_review_flags_by_infra.setdefault(infra, []).append(
                     HumanReviewFlag(
+                        flag_code="CONTRADICTORY_DATES",
                         marquilla=r["marquilla"],
                         infraestructura=infra,
                         rule_id="KB-R-004",
@@ -276,6 +314,8 @@ def calculate_conciliation_for_provider(
                             f"precede a fecha_inicio_servicio ({raw_serv_s3})."
                         ),
                         source_evidence={
+                            "raw_descripcion_servicio": r.get("descripcion_servicio"),
+                            "canonical_infra": res_inf.canonical_key,
                             "fecha_inicio_servicio": str(raw_serv_s3),
                             "fecha_inicio_facturacion": str(raw_fact_s3),
                             "val_prev_55": round(prev_details_map.get(key, 0.0), 2),
@@ -285,7 +325,75 @@ def calculate_conciliation_for_provider(
                 )
             continue
 
-        novedades_list = classify_novedades(r)
+        if novedades_list == ["MES_COMPLETO"]:
+            day1_decision = evaluate_new_service_day1_commencement(
+                present_in_prev_prefactura=key in prev_details_map,
+                present_in_curr_prefactura=key in curr_details_map,
+                infra_in_prev_summary=infra in prev_summary_infras_set,
+                val_curr_55=curr_details_map.get(key, 0.0),
+                init_serv=raw_serv_s3,
+                init_fact=raw_fact_s3,
+                month_current=month_current,
+            )
+            if day1_decision.action == "APPLY_MOVEMENT":
+                existing_acts = [
+                    x for x in nov_curr_by_infra.get(infra, [])
+                    if x.get("marquilla") == r["marquilla"] and x.get("tipo_novedad") == "ACTIVACION"
+                ]
+                if existing_acts:
+                    dup_flag = evaluate_duplicate_activation_conflict(r["marquilla"], infra, existing_acts[0], r)
+                    human_review_flags_by_infra.setdefault(infra, []).append(dup_flag.to_dict())
+                else:
+                    r_classified = _attach_provenance(r.copy(), res_inf)
+                    r_classified["tipo_novedad"] = "ACTIVACION"
+                    r_classified["dias_calculados"] = day1_decision.dias_impactados
+                    r_classified["motivo_calculo"] = day1_decision.explanation
+                    r_classified["kb_rule_id"] = day1_decision.rule_id
+                    r_classified["kb_rule_version"] = day1_decision.rule_version
+                    r_classified["kb_case_id"] = day1_decision.case_id
+                    nov_curr_by_infra.setdefault(infra, []).append(r_classified)
+                    _record_kb_application(
+                        infra,
+                        {
+                            "marquilla": r["marquilla"],
+                            "rule_id": day1_decision.rule_id,
+                            "rule_version": day1_decision.rule_version,
+                            "case_id": day1_decision.case_id,
+                            "target_period": "CURR",
+                            "tipo_novedad": "ACTIVACION",
+                            "dias_impactados": day1_decision.dias_impactados,
+                            "explanation": day1_decision.explanation,
+                            "source_evidence": day1_decision.source_evidence,
+                        },
+                    )
+                    if res_inf.mapping_method == "CANONICAL_RACK_CAPACITY" and normalize_name(r["descripcion_servicio"]) != infra:
+                        _record_kb_application(
+                            infra,
+                            {
+                                "marquilla": r["marquilla"],
+                                "rule_id": "KB-R-009",
+                                "rule_version": "1.0.0",
+                                "case_id": "KB-C-009",
+                                "target_period": "CURR",
+                                "tipo_novedad": "CANONICAL_IDENTITY_CONSOLIDATION",
+                                "dias_impactados": day1_decision.dias_impactados,
+                                "explanation": f"Resolución canónica: '{r['descripcion_servicio']}' consolidado en '{infra}'.",
+                                "source_evidence": res_inf.to_dict(),
+                            },
+                        )
+            elif day1_decision.action == "FLAG_HUMAN_REVIEW":
+                human_review_flags_by_infra.setdefault(infra, []).append(
+                    HumanReviewFlag(
+                        flag_code="AMBIGUOUS_DAY1_COMMENCEMENT",
+                        marquilla=r["marquilla"],
+                        infraestructura=infra,
+                        rule_id=day1_decision.rule_id or "KB-R-004",
+                        rule_version=day1_decision.rule_version or "1.0.0",
+                        review_reason=day1_decision.review_reason or day1_decision.explanation,
+                        source_evidence=day1_decision.source_evidence,
+                    ).to_dict()
+                )
+            continue
 
         for tipo_nov in novedades_list:
             if tipo_nov in ("ACTIVACION", "CANCELACION"):
@@ -323,7 +431,7 @@ def calculate_conciliation_for_provider(
                         delta_days = days_billed_curr - days_billed_prev
 
                         if delta_days > 0:
-                            r_classified = r.copy()
+                            r_classified = _attach_provenance(r.copy(), res_inf)
                             r_classified["tipo_novedad"] = "ACTIVACION"
                             r_classified["dias_calculados"] = delta_days
                             r_classified["motivo_calculo"] = (
@@ -338,7 +446,7 @@ def calculate_conciliation_for_provider(
                                 ("CANCELAC" in normalize_name(r.get("novedad", "")))
                                 or (end_f and not is_last_calendar_day(end_f))
                             )
-                            r_classified = r.copy()
+                            r_classified = _attach_provenance(r.copy(), res_inf)
                             if has_canc_evidence:
                                 # Cancelación con evidencia técnica: duración derivada de fechas comerciales
                                 unbilled_canc_days = calculate_cancellation_unbilled_days(end_f, r.get("dias_facturacion"))
@@ -371,7 +479,7 @@ def calculate_conciliation_for_provider(
                         days_billed_prev = int(round(val_prev / r55_prev, 4)) if r55_prev > 0 else 0
                         delta_days = max(0, 30 - days_billed_prev)
                         if delta_days > 0:
-                            r_classified = r.copy()
+                            r_classified = _attach_provenance(r.copy(), res_inf)
                             r_classified["tipo_novedad"] = "ACTIVACION"
                             r_classified["dias_calculados"] = delta_days
                             r_classified["motivo_calculo"] = (
@@ -385,9 +493,34 @@ def calculate_conciliation_for_provider(
                 if infra not in nov_curr_by_infra:
                     nov_curr_by_infra[infra] = []
 
-                r_classified = r.copy()
+                if tipo_nov == "ACTIVACION":
+                    existing_acts = [
+                        x for x in nov_curr_by_infra[infra]
+                        if x.get("marquilla") == r["marquilla"] and x.get("tipo_novedad") == "ACTIVACION"
+                    ]
+                    if existing_acts:
+                        dup_flag = evaluate_duplicate_activation_conflict(r["marquilla"], infra, existing_acts[0], r)
+                        human_review_flags_by_infra.setdefault(infra, []).append(dup_flag.to_dict())
+                        continue
+
+                r_classified = _attach_provenance(r.copy(), res_inf)
                 r_classified["tipo_novedad"] = tipo_nov
                 nov_curr_by_infra[infra].append(r_classified)
+                if res_inf.mapping_method == "CANONICAL_RACK_CAPACITY" and normalize_name(r["descripcion_servicio"]) != infra:
+                    _record_kb_application(
+                        infra,
+                        {
+                            "marquilla": r["marquilla"],
+                            "rule_id": "KB-R-009",
+                            "rule_version": "1.0.0",
+                            "case_id": "KB-C-009",
+                            "target_period": "CURR",
+                            "tipo_novedad": "CANONICAL_IDENTITY_CONSOLIDATION",
+                            "dias_impactados": calculate_activation_billed_days(init_f, r.get("dias_facturacion")) if tipo_nov == "ACTIVACION" else 0,
+                            "explanation": f"Resolución canónica: '{r['descripcion_servicio']}' consolidado en '{infra}'.",
+                            "source_evidence": res_inf.to_dict(),
+                        },
+                    )
 
     # 4. Clasificar los registros del mes anterior / transición de inicio de facturación
     nov_prev_by_infra = {}
@@ -401,9 +534,12 @@ def calculate_conciliation_for_provider(
                 is_prev_month = (init_serv.year == month_current.year - 1 and init_serv.month == 12)
 
             if is_prev_month:
-                infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+                res_prev = resolver.resolve(r["descripcion_servicio"])
+                infra = res_prev.display_key
                 prev_key = (r["marquilla"], infra)
                 if prev_key in flagged_contradictory_keys:
+                    continue
+                if resolver.is_phantom_zero_tariff(res_prev):
                     continue
 
                 contra_prev = contraprestaciones_prev.get(infra, 0.0)
@@ -422,7 +558,7 @@ def calculate_conciliation_for_provider(
                 )
 
                 if decision.action == "APPLY_MOVEMENT":
-                    kb_applied_by_infra.setdefault(infra, []).append({
+                    _record_kb_application(infra, {
                         "marquilla": r["marquilla"],
                         "rule_id": decision.rule_id,
                         "rule_version": decision.rule_version,
@@ -433,11 +569,23 @@ def calculate_conciliation_for_provider(
                         "explanation": decision.explanation,
                         "source_evidence": decision.source_evidence,
                     })
+                    if res_prev.mapping_method == "CANONICAL_RACK_CAPACITY" and normalize_name(r["descripcion_servicio"]) != infra:
+                        _record_kb_application(infra, {
+                            "marquilla": r["marquilla"],
+                            "rule_id": "KB-R-009",
+                            "rule_version": "1.0.0",
+                            "case_id": "KB-C-009",
+                            "target_period": decision.target_period,
+                            "tipo_novedad": "CANONICAL_IDENTITY_CONSOLIDATION",
+                            "dias_impactados": decision.dias_impactados,
+                            "explanation": f"Resolución canónica: '{r['descripcion_servicio']}' consolidado en '{infra}'.",
+                            "source_evidence": res_prev.to_dict(),
+                        })
 
                     if decision.target_period == "PREV":
                         if infra not in nov_prev_by_infra:
                             nov_prev_by_infra[infra] = []
-                        r_classified = r.copy()
+                        r_classified = _attach_provenance(r.copy(), res_prev)
                         r_classified["tipo_novedad"] = decision.tipo_novedad
                         r_classified["dia_inicio_prev"] = decision.dias_impactados
                         r_classified["kb_rule_id"] = decision.rule_id
@@ -453,7 +601,7 @@ def calculate_conciliation_for_provider(
                             for x in nov_curr_by_infra[infra]
                         )
                         if not already_curr_act:
-                            r_classified = r.copy()
+                            r_classified = _attach_provenance(r.copy(), res_prev)
                             r_classified["tipo_novedad"] = "ACTIVACION"
                             r_classified["dias_calculados"] = decision.dias_impactados
                             r_classified["motivo_calculo"] = (
@@ -486,12 +634,26 @@ def calculate_conciliation_for_provider(
             if rec["marquilla"] not in existing_marqs:
                 nov_prev_by_infra[infra].append(rec)
 
-    # 5. Detección de CANCELACIONES del mes anterior
+    # 5. Detección de CANCELACIONES del mes anterior y verificación de remapeo entre períodos
     curr_marquillas = {
-        (d["marquilla"], normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"])))
+        (d["marquilla"], resolver.resolve(d["descripcion_servicio"]).display_key)
         for d in prefactura_curr_details
         if classify_provider(d["descripcion_servicio"], d["nombre_operador"]) == provider
     }
+
+    for mq in sorted(set(prev_by_marquilla.keys()) & set(curr_by_marquilla.keys())):
+        target_inf = next(iter(sorted(curr_by_marquilla[mq])))
+        remap_flag = evaluate_cross_period_remapping(
+            marquilla=mq,
+            prev_infras=prev_by_marquilla[mq],
+            curr_infras=curr_by_marquilla[mq],
+            target_infra=target_inf,
+        )
+        if remap_flag is not None:
+            remap_dict = remap_flag.to_dict()
+            remap_dict["source_evidence"]["prev_raw_descriptions"] = sorted(prev_raw_desc_by_marquilla.get(mq, set()))
+            remap_dict["source_evidence"]["curr_raw_descriptions"] = sorted(curr_raw_desc_by_marquilla.get(mq, set()))
+            human_review_flags_by_infra.setdefault(target_inf, []).append(remap_dict)
 
     prev_m = month_current.month - 1 if month_current.month > 1 else 12
     prev_y = month_current.year if month_current.month > 1 else month_current.year - 1
@@ -500,7 +662,7 @@ def calculate_conciliation_for_provider(
     for d in prefactura_prev_details:
         d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
         if d_prov == provider:
-            infra = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
+            infra = resolver.resolve(d["descripcion_servicio"]).display_key
             k = (d["marquilla"], infra)
             prev_detail_row_counts[k] = prev_detail_row_counts.get(k, 0) + 1
 
@@ -508,7 +670,10 @@ def calculate_conciliation_for_provider(
     for d in prefactura_prev_details:
         d_prov = classify_provider(d["descripcion_servicio"], d["nombre_operador"])
         if d_prov == provider:
-            infra = normalize_name(map_infrastructure_type(provider, d["descripcion_servicio"]))
+            res_d = resolver.resolve(d["descripcion_servicio"])
+            if resolver.is_phantom_zero_tariff(res_d):
+                continue
+            infra = res_d.display_key
             k = (d["marquilla"], infra)
 
             # Un detalle del mes anterior solo es cancelación si la unidad no existe en la prefactura actual
@@ -517,31 +682,34 @@ def calculate_conciliation_for_provider(
             if is_not_in_curr:
                 if infra not in prev_cancelations_detected:
                     prev_cancelations_detected[infra] = []
-                prev_cancelations_detected[infra].append(d)
+                prev_cancelations_detected[infra].append(_attach_provenance(d.copy(), res_d))
 
 
     for r in provider_records:
         end_f: datetime.date = r.get("fecha_final_facturacion")
         nov_norm = normalize_name(r.get("novedad", ""))
         if end_f and end_f.month == prev_m and end_f.year == prev_y and (not is_last_calendar_day(end_f)) and ("CANCELAC" in nov_norm):
-            infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+            res_c = resolver.resolve(r["descripcion_servicio"])
+            infra = res_c.display_key
+            if resolver.is_phantom_zero_tariff(res_c):
+                continue
             if infra not in prev_cancelations_detected:
                 prev_cancelations_detected[infra] = []
 
             existing = {x["marquilla"] for x in prev_cancelations_detected[infra]}
             if r["marquilla"] not in existing:
-                prev_cancelations_detected[infra].append({
-                    "marquilla": r["marquilla"],
-                    "total_55": r["valor_total_servicio"],
-                    "dia": to_commercial_day(end_f)
-                })
+                canc_entry = _attach_provenance(r.copy(), res_c)
+                canc_entry["total_55"] = r["valor_total_servicio"]
+                canc_entry["dia"] = to_commercial_day(end_f)
+                prev_cancelations_detected[infra].append(canc_entry)
 
     # Procesar registros quirúrgicos específicos de mes anterior (si existen)
     if surgical_prev_records:
         for r in surgical_prev_records:
             rec_prov = classify_provider(r.get("descripcion_servicio", ""), r.get("nombre_operador", ""))
             if rec_prov == provider:
-                infra = normalize_name(map_infrastructure_type(provider, r["descripcion_servicio"]))
+                res_s = resolver.resolve(r["descripcion_servicio"])
+                infra = res_s.display_key
                 init_serv: datetime.date = r.get("fecha_inicio_servicio")
                 end_f: datetime.date = r.get("fecha_final_facturacion")
                 nov_norm = normalize_name(r.get("novedad", ""))
@@ -553,7 +721,7 @@ def calculate_conciliation_for_provider(
                     # Reemplazar cualquier cálculo previo para esta marquilla quirúrgica
                     nov_prev_by_infra[infra] = [x for x in nov_prev_by_infra[infra] if x.get("marquilla") != mq]
                     dia_prev_calc = to_commercial_day(init_serv)
-                    r_classified = r.copy()
+                    r_classified = _attach_provenance(r.copy(), res_s)
                     r_classified["tipo_novedad"] = "ACTIVACION"
                     r_classified["dia_inicio_prev"] = dia_prev_calc
                     nov_prev_by_infra[infra].append(r_classified)
@@ -562,13 +730,11 @@ def calculate_conciliation_for_provider(
                     if infra not in prev_cancelations_detected:
                         prev_cancelations_detected[infra] = []
                     prev_cancelations_detected[infra] = [x for x in prev_cancelations_detected[infra] if x.get("marquilla") != mq]
-                    prev_cancelations_detected[infra].append({
-                        "marquilla": mq,
-                        "nombre_tenedor": r.get("nombre_tenedor"),
-                        "total_55": r.get("valor_total_servicio"),
-                        "dia": to_commercial_day(end_f),
-                        "fecha_final_facturacion": end_f
-                    })
+                    canc_s = _attach_provenance(r.copy(), res_s)
+                    canc_s["marquilla"] = mq
+                    canc_s["total_55"] = r.get("valor_total_servicio")
+                    canc_s["dia"] = to_commercial_day(end_f)
+                    prev_cancelations_detected[infra].append(canc_s)
 
     # 6. Realizar el cálculo por tipo de infraestructura consumiendo el RuleEngine
     results = {}
@@ -602,7 +768,7 @@ def calculate_conciliation_for_provider(
         list(nov_curr_by_infra.keys()) +
         list(nov_prev_by_infra.keys()) +
         list(prev_cancelations_detected.keys()) +
-        [normalize_name(s) for s in get_defined_services_for_provider(provider)]
+        [resolver.resolve(s).display_key for s in get_defined_services_for_provider(provider)]
     )
 
     for infra in sorted(all_infras):
@@ -835,13 +1001,13 @@ def calculate_conciliation_for_provider(
         lines_prev_count = sum(
             1 for d in prefactura_prev_details
             if classify_provider(d.get("descripcion_servicio", ""), d.get("nombre_operador", "")) == provider
-            and normalize_name(map_infrastructure_type(provider, d.get("descripcion_servicio", ""))) == infra
+            and resolver.resolve(d.get("descripcion_servicio", "")).display_key == infra
             and (d.get("total_55", 0.0) > 0.0 or d.get("total", 0.0) > 0.0)
         )
         lines_curr_count = sum(
             1 for d in prefactura_curr_details
             if classify_provider(d.get("descripcion_servicio", ""), d.get("nombre_operador", "")) == provider
-            and normalize_name(map_infrastructure_type(provider, d.get("descripcion_servicio", ""))) == infra
+            and resolver.resolve(d.get("descripcion_servicio", "")).display_key == infra
             and (d.get("total_55", 0.0) > 0.0 or d.get("total", 0.0) > 0.0)
         )
 
@@ -910,7 +1076,28 @@ def calculate_conciliation_for_provider(
                     f"generando una diferencia de ${diferencia_absoluta:,.2f} COP que requiere reclamación formal (FAIL)."
                 )
 
-        # Construcción estandarizada de MovementRecord para la evidencia de Fase 4
+        # Construcción estandarizada de MovementRecord para la evidencia de Fase 4 (W-02)
+        def _build_movement_extra_info(orig: dict, base: dict | None = None) -> dict:
+            info = dict(base) if base else {}
+            if orig.get("fecha_inicio_servicio"):
+                info["fecha_inicio_servicio"] = str(_coerce_date(orig.get("fecha_inicio_servicio")))
+            if orig.get("fecha_inicio_facturacion"):
+                info["fecha_inicio_facturacion"] = str(_coerce_date(orig.get("fecha_inicio_facturacion")))
+            if orig.get("fecha_final_facturacion"):
+                info["fecha_final_facturacion"] = str(_coerce_date(orig.get("fecha_final_facturacion")))
+            if orig.get("kb_rule_id"):
+                info["kb_rule_id"] = orig["kb_rule_id"]
+                info["kb_rule_version"] = orig.get("kb_rule_version")
+                info["kb_case_id"] = orig.get("kb_case_id")
+            if orig.get("_raw_descripcion_servicio"):
+                info["raw_descripcion_servicio"] = orig["_raw_descripcion_servicio"]
+                info["canonical_infra"] = orig.get("_canonical_infra")
+                info["display_infra"] = orig.get("_display_infra")
+                info["mapping_method"] = orig.get("_mapping_method")
+            if orig.get("row_num") is not None:
+                info["source_row_num"] = orig["row_num"]
+            return info
+
         movement_records: list[dict] = []
         prov_name = provider.value if hasattr(provider, "value") else str(provider)
 
@@ -924,15 +1111,7 @@ def calculate_conciliation_for_provider(
                 motivo = f"Continuación de cobro parcial mes anterior por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
             else:
                 motivo = f"Activación mes anterior liquidada por {act['dia']} días facturados (+${act['valor']:,.2f} COP)."
-            prev_extra = {}
-            if orig_rec.get("fecha_inicio_servicio"):
-                prev_extra["fecha_inicio_servicio"] = str(_coerce_date(orig_rec.get("fecha_inicio_servicio")))
-            if orig_rec.get("fecha_inicio_facturacion"):
-                prev_extra["fecha_inicio_facturacion"] = str(_coerce_date(orig_rec.get("fecha_inicio_facturacion")))
-            if orig_rec.get("kb_rule_id"):
-                prev_extra["kb_rule_id"] = orig_rec["kb_rule_id"]
-                prev_extra["kb_rule_version"] = orig_rec.get("kb_rule_version")
-                prev_extra["kb_case_id"] = orig_rec.get("kb_case_id")
+            prev_extra = _build_movement_extra_info(orig_rec)
 
             m_rec = MovementRecord(
                 marquilla=act["marquilla"],
@@ -972,7 +1151,8 @@ def calculate_conciliation_for_provider(
                 dias_impactados=canc["dia"],
                 source="BACKUP_JD_CURRENT",
                 contributes_to_calculation=True,
-                motivo_calculo=f"Cancelación mes anterior descontada por {canc['dia']} días (-${canc['valor']:,.2f} COP)."
+                motivo_calculo=f"Cancelación mes anterior descontada por {canc['dia']} días (-${canc['valor']:,.2f} COP).",
+                extra_info=_build_movement_extra_info(orig_rec),
             )
             movement_records.append(m_rec.to_dict())
 
@@ -983,15 +1163,7 @@ def calculate_conciliation_for_provider(
             comm_d = to_commercial_day(f_orig) if f_orig else (30 - act["dias"] if act["dias"] < 30 else 1)
             custom_motive = act.get("motivo_calculo")
             default_motive = f"Activación mes actual liquidada por {act['dias']} días activos (+${act['valor']:,.2f} COP)."
-            curr_extra = {}
-            if orig_rec.get("fecha_inicio_servicio"):
-                curr_extra["fecha_inicio_servicio"] = str(_coerce_date(orig_rec.get("fecha_inicio_servicio")))
-            if orig_rec.get("fecha_inicio_facturacion"):
-                curr_extra["fecha_inicio_facturacion"] = str(_coerce_date(orig_rec.get("fecha_inicio_facturacion")))
-            if orig_rec.get("kb_rule_id"):
-                curr_extra["kb_rule_id"] = orig_rec["kb_rule_id"]
-                curr_extra["kb_rule_version"] = orig_rec.get("kb_rule_version")
-                curr_extra["kb_case_id"] = orig_rec.get("kb_case_id")
+            curr_extra = _build_movement_extra_info(orig_rec)
 
             m_rec = MovementRecord(
                 marquilla=act["marquilla"],
@@ -1034,14 +1206,29 @@ def calculate_conciliation_for_provider(
                 source="BACKUP_JD_CURRENT",
                 contributes_to_calculation=True,
                 motivo_calculo=custom_motive or default_motive,
-                extra_info={"es_continuacion_sin_cancelacion": bool(canc.get("es_continuacion_sin_cancelacion"))}
+                extra_info=_build_movement_extra_info(
+                    orig_rec,
+                    {"es_continuacion_sin_cancelacion": bool(canc.get("es_continuacion_sin_cancelacion"))},
+                ),
             )
             movement_records.append(m_rec.to_dict())
 
         total_eval_infra = len([
-            r for r in provider_records 
-            if normalize_name(map_infrastructure_type(provider, r.get("descripcion_servicio", ""))) == infra
+            r for r in provider_records
+            if not resolver.is_phantom_zero_tariff(resolver.resolve(r.get("descripcion_servicio", "")))
+            and resolver.resolve(r.get("descripcion_servicio", "")).display_key == infra
         ])
+
+        missing_evidence_flag = evaluate_missing_operational_evidence(
+            infra=infra,
+            qty_prev=qty_prev,
+            qty_curr=qty_curr,
+            delta_real=diferencia_real,
+            total_evaluated=total_eval_infra,
+            tolerance=tolerance,
+        )
+        if missing_evidence_flag is not None:
+            human_review_flags_by_infra.setdefault(infra, []).append(missing_evidence_flag.to_dict())
 
         trace.mathematical_breakdown.append(
             f"Infraestractura: {infra} | NovedadesPrev: {i_neto:.2f} | NovedadesCurr: {r_neto:.2f} | "

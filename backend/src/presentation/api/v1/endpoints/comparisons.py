@@ -7,15 +7,20 @@ GET    /api/v1/comparisons/{id}     → Obtener por ID (404 si eliminado)
 DELETE /api/v1/comparisons/{id}     → Soft delete (204 o 404)
 """
 import logging
+import os
+import shutil
+import tempfile
+from typing import NoReturn
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from src.application.use_cases.comparisons.create_comparison import CreateComparisonUseCase
 from src.application.use_cases.comparisons.delete_comparison import DeleteComparisonUseCase
 from src.application.use_cases.comparisons.get_comparison import GetComparisonUseCase
 from src.application.use_cases.comparisons.list_comparisons import ListComparisonsUseCase
 from src.application.dtos.comparison_dto import CreateComparisonDTO
+from src.domain.exceptions.revalidation_exceptions import ComparisonLifecycleLockError
 from src.presentation.api.dependencies import (
     get_comparison_use_case,
     get_create_comparison_use_case,
@@ -31,6 +36,20 @@ from src.presentation.schemas.comparison_schema import (
 logger = logging.getLogger(__name__)
 
 comparisons_router = APIRouter(prefix="/comparisons", tags=["Comparaciones"])
+
+
+def _raise_lifecycle_conflict(exc: ComparisonLifecycleLockError) -> NoReturn:
+    """Serializa errores autoritativos de bloqueo del ciclo de vida como HTTP 409 Conflict."""
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "error_code": exc.error_code,
+            "message": exc.message,
+            "comparison_id": exc.comparison_id,
+            "status": exc.current_status,
+            "operation": exc.operation,
+        },
+    )
 
 
 # ------------------------------------------------------------------ #
@@ -120,7 +139,10 @@ async def delete_comparison(
     comparison_id: UUID,
     use_case: DeleteComparisonUseCase = Depends(get_delete_comparison_use_case),
 ) -> None:
-    deleted = await use_case.execute(comparison_id)
+    try:
+        deleted = await use_case.execute(comparison_id)
+    except ComparisonLifecycleLockError as e:
+        _raise_lifecycle_conflict(e)
     if not deleted:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -160,6 +182,8 @@ async def create_inventory_snapshot(
         )
         result = await use_case.execute(dto)
         return InventorySnapshotResponse.model_validate(result)
+    except ComparisonLifecycleLockError as e:
+        _raise_lifecycle_conflict(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -171,9 +195,6 @@ async def create_inventory_snapshot(
 #  POST /comparisons/{id}/files — Cargar archivo de comparación      #
 # ------------------------------------------------------------------ #
 
-import os
-import shutil
-from fastapi import File, UploadFile, Query
 from src.presentation.schemas.comparison_schema import UploadedFileResponse
 from src.presentation.api.dependencies import get_upload_comparison_file_use_case
 from src.application.use_cases.comparisons.upload_comparison_file import UploadComparisonFileUseCase
@@ -192,7 +213,8 @@ async def upload_comparison_file(
     file: UploadFile = File(..., description="Archivo Excel (.xlsx)"),
     use_case: UploadComparisonFileUseCase = Depends(get_upload_comparison_file_use_case),
 ) -> UploadedFileResponse:
-    if not file.filename.endswith(".xlsx"):
+    safe_filename = os.path.basename(file.filename or "")
+    if not safe_filename.endswith(".xlsx"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Formato de archivo no válido. Debe ser un libro de Excel (.xlsx)."
@@ -206,43 +228,46 @@ async def upload_comparison_file(
             detail=f"Tipo de archivo '{file_type}' no válido. Valores permitidos: {', '.join(valid_types)}"
         )
 
-    # Definir directorio y ruta del archivo
+    # Ruta destino autoritativa (no se crea directorio ni se toca disco antes de validar ciclo de vida)
     upload_dir = os.path.join("uploaded_files", str(comparison_id))
-    os.makedirs(upload_dir, exist_ok=True)
-    file_path = os.path.join(upload_dir, f"{file_type}_{file.filename}")
+    file_path = os.path.join(upload_dir, f"{file_type}_{safe_filename}")
+    staging_fd, staging_path = tempfile.mkstemp(prefix="teleco_stage_", suffix=".xlsx")
 
     try:
-        # Guardar archivo UploadFile localmente
-        with open(file_path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+        # Guardar carga en archivo temporal aislado mientras el caso de uso valida el bloqueo
+        with os.fdopen(staging_fd, "wb") as tmp_f:
+            shutil.copyfileobj(file.file, tmp_f)
 
-        # Medir tamaño
-        file_size = os.path.getsize(file_path)
+        file_size = os.path.getsize(staging_path)
 
         result = await use_case.execute(
             comparison_id=comparison_id,
             file_type=file_type,
-            file_name=file.filename,
+            file_name=safe_filename,
             file_path=file_path,
-            file_size=file_size
+            file_size=file_size,
+            staging_file_path=staging_path,
         )
         return UploadedFileResponse.model_validate(result)
 
+    except ComparisonLifecycleLockError as e:
+        _raise_lifecycle_conflict(e)
     except ValueError as e:
-        # Si falla, limpiar archivo de disco
-        if os.path.exists(file_path):
-            os.remove(file_path)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e)
         )
     except Exception as e:
-        if os.path.exists(file_path):
-            os.remove(file_path)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Error al guardar el archivo: {str(e)}"
         )
+    finally:
+        if staging_path and os.path.exists(staging_path):
+            try:
+                os.remove(staging_path)
+            except Exception as cleanup_err:
+                logger.warning(f"upload_comparison_file | Failed to remove staging file {staging_path}: {cleanup_err}")
 
 
 # ------------------------------------------------------------------ #
@@ -268,6 +293,8 @@ async def calculate_comparison(
         result = await use_case.execute(comparison_id)
         # Convert dictionary to schema manually as Pydantic models require exact attribute or dict layout
         return ComparisonResponse.model_validate(result)
+    except ComparisonLifecycleLockError as e:
+        _raise_lifecycle_conflict(e)
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

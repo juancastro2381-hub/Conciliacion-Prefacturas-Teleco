@@ -16,6 +16,7 @@ from src.domain.enums.storage_type_enum import StorageTypeEnum
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
 from src.infrastructure.database.models.annual_tariff_config_model import AnnualTariffConfigModel
+from src.domain.exceptions.revalidation_exceptions import HistoricalComparisonLockedError
 from src.application.use_cases.comparisons.calculate_comparison import CalculateComparisonUseCase
 
 
@@ -109,25 +110,29 @@ async def _create_comparison_fixture(
 @pytest.mark.asyncio
 async def test_idempotency_same_comparison_repeated_runs(db_session: AsyncSession):
     """
-    Test 1: Idempotency.
-    Executing the calculation multiple times on the same comparison must yield
-    100% identical financial results and status classifications.
+    Test 1: Determinism & Post-Completion Immutability Lock.
+    Executing the calculation across fresh BORRADOR comparisons with identical inputs must yield
+    100% identical financial results and configuration_fingerprint, while a second execution
+    on an already COMPLETADA comparison must be rejected by HistoricalComparisonLockedError.
     """
-    comp = await _create_comparison_fixture(
-        db_session, ProviderEnum.CLARO_FIJO, "Test Idempotency Claro", CLARO_MARZO, CLARO_ABRIL
-    )
     use_case = CalculateComparisonUseCase(db_session)
 
-    # Run 1
-    res1 = await use_case.execute(comp.id)
+    comp1 = await _create_comparison_fixture(
+        db_session, ProviderEnum.CLARO_FIJO, "Test Determinism Claro 1", CLARO_MARZO, CLARO_ABRIL
+    )
+    comp2 = await _create_comparison_fixture(
+        db_session, ProviderEnum.CLARO_FIJO, "Test Determinism Claro 2", CLARO_MARZO, CLARO_ABRIL
+    )
+    comp3 = await _create_comparison_fixture(
+        db_session, ProviderEnum.CLARO_FIJO, "Test Determinism Claro 3", CLARO_MARZO, CLARO_ABRIL
+    )
+
+    res1 = await use_case.execute(comp1.id)
+    res2 = await use_case.execute(comp2.id)
+    res3 = await use_case.execute(comp3.id)
+
     results_1 = {k: v for k, v in res1.results.items() if not k.startswith("_")}
-
-    # Run 2
-    res2 = await use_case.execute(comp.id)
     results_2 = {k: v for k, v in res2.results.items() if not k.startswith("_")}
-
-    # Run 3
-    res3 = await use_case.execute(comp.id)
     results_3 = {k: v for k, v in res3.results.items() if not k.startswith("_")}
 
     assert results_1 == results_2, "Run 1 and Run 2 produced different results"
@@ -136,6 +141,11 @@ async def test_idempotency_same_comparison_repeated_runs(db_session: AsyncSessio
     assert "_snapshot" in res1.results
     assert res1.results["_snapshot"]["configuration_fingerprint"] == res2.results["_snapshot"]["configuration_fingerprint"]
     assert res2.results["_snapshot"]["configuration_fingerprint"] == res3.results["_snapshot"]["configuration_fingerprint"]
+
+    # Completed comparison must be locked against ordinary recalculation
+    with pytest.raises(HistoricalComparisonLockedError) as lock_exc:
+        await use_case.execute(comp1.id)
+    assert lock_exc.value.error_code == "HISTORICAL_COMPARISON_LOCKED"
 
 
 @pytest.mark.asyncio
