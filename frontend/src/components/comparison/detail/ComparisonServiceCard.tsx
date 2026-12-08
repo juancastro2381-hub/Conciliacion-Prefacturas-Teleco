@@ -16,6 +16,12 @@ import {
 } from "lucide-react";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
 import { formatCurrency, getMonthName } from "@/lib/formatters";
+import {
+  MOVEMENT_PRESENTATION,
+  formatMovementBreakdown,
+  resolveRowMovementType,
+  summarizeMovementCounts,
+} from "@/lib/mappers/movementClassification";
 
 interface RuleTraceProps {
   rule: any;
@@ -190,7 +196,50 @@ export function ComparisonServiceCard({
   const cancsMar = val.marzo?.cancelaciones || [];
   const actsAbr = val.abril?.activaciones || [];
   const cancsAbr = val.abril?.cancelaciones || [];
-  const totalMovements = actsMar.length + cancsMar.length + actsAbr.length + cancsAbr.length;
+  const evidenceRecords = val.movements_evidence?.records || [];
+
+  const prevActRows = actsMar.map((row: any) => ({
+    row,
+    canonicalType: resolveRowMovementType(row, "PREV", "ACTIVACION", evidenceRecords),
+  }));
+  const prevCancRows = cancsMar.map((row: any) => ({
+    row,
+    canonicalType: resolveRowMovementType(row, "PREV", "CANCELACION", evidenceRecords),
+  }));
+  const currActRows = actsAbr.map((row: any) => ({
+    row,
+    canonicalType: resolveRowMovementType(row, "CURR", "ACTIVACION", evidenceRecords),
+  }));
+  const currCancRows = cancsAbr.map((row: any) => ({
+    row,
+    canonicalType: resolveRowMovementType(row, "CURR", "CANCELACION", evidenceRecords),
+  }));
+
+  const prevSummary = summarizeMovementCounts([...prevActRows, ...prevCancRows]);
+  const currSummary = summarizeMovementCounts([...currActRows, ...currCancRows]);
+  const allRowsSummary = summarizeMovementCounts([
+    ...prevActRows,
+    ...prevCancRows,
+    ...currActRows,
+    ...currCancRows,
+  ]);
+
+  const evidenceSummaryCounts =
+    typeof val.movements_evidence?.activaciones_count === "number" &&
+    typeof val.movements_evidence?.cancelaciones_count === "number" &&
+    typeof val.movements_evidence?.partial_period_count === "number"
+      ? {
+          activaciones: val.movements_evidence.activaciones_count,
+          cancelaciones: val.movements_evidence.cancelaciones_count,
+          partialPeriod: val.movements_evidence.partial_period_count,
+          noEvent: val.movements_evidence.no_event_count,
+        }
+      : allRowsSummary;
+
+  const totalMovements =
+    typeof val.movements_evidence?.total_contributing === "number"
+      ? val.movements_evidence.total_contributing
+      : actsMar.length + cancsMar.length + actsAbr.length + cancsAbr.length;
 
   // Residual oficial calculado por el backend: abs(delta_motor - diferencia_real). Sin lógica PASS/FAIL en frontend.
   const diffAbs =
@@ -358,11 +407,16 @@ export function ComparisonServiceCard({
                 Evidencia Operativa:
               </span>
               <span className="text-caption font-mono text-muted-foreground">
-                {totalMovements} movimiento(s) contribuyente(s) ({actsMar.length + actsAbr.length} Act. / {cancsMar.length + cancsAbr.length} Canc.)
+                {totalMovements} movimiento(s) contribuyente(s) ({formatMovementBreakdown(evidenceSummaryCounts)})
               </span>
               {val.movements_evidence?.total_evaluated !== undefined && (
                 <span className="text-[11px] px-2 py-0.5 rounded bg-muted/60 text-muted-foreground font-mono border border-border/40">
                   Evaluados en JD: {val.movements_evidence.total_evaluated}
+                </span>
+              )}
+              {typeof val.movements_evidence?.no_event_count === "number" && (
+                <span className="text-[11px] px-2 py-0.5 rounded bg-muted/40 text-muted-foreground font-mono border border-border/40">
+                  {MOVEMENT_PRESENTATION.NO_EVENT.label}: {val.movements_evidence.no_event_count}
                 </span>
               )}
             </div>
@@ -407,54 +461,60 @@ export function ComparisonServiceCard({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/30">
-                        {actsMar.map((act: any, idx: number) => (
-                          <tr key={`prev-act-${idx}`} className="hover:bg-muted/10">
-                            <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
-                              {act.marquilla}
-                            </td>
-                            <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
-                              <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
-                                {act.nombre_tenedor || "N/A"}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                              Activación
-                            </td>
-                            <td className="py-2 px-3 text-center font-semibold text-foreground">
-                              {act.dia}
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
-                              {formatCurrency(act.valor)}
-                            </td>
-                          </tr>
-                        ))}
-                        {cancsMar.map((canc: any, idx: number) => (
-                          <tr key={`prev-canc-${idx}`} className="hover:bg-muted/10">
-                            <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
-                              {canc.marquilla}
-                            </td>
-                            <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
-                              <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
-                                {canc.nombre_tenedor || "N/A"}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                              Cancelación
-                            </td>
-                            <td className="py-2 px-3 text-center font-semibold text-foreground">
-                              {canc.dia}
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
-                              {formatCurrency(canc.valor)}
-                            </td>
-                          </tr>
-                        ))}
+                        {prevActRows.map(({ row: act, canonicalType }: any, idx: number) => {
+                          const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
+                          return (
+                            <tr key={`prev-act-${idx}`} className="hover:bg-muted/10">
+                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                                {act.marquilla}
+                              </td>
+                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                                <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
+                                  {act.nombre_tenedor || "N/A"}
+                                </span>
+                              </td>
+                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                                {presentation.label}
+                              </td>
+                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                                {act.dia}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                                {formatCurrency(act.valor)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {prevCancRows.map(({ row: canc, canonicalType }: any, idx: number) => {
+                          const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
+                          return (
+                            <tr key={`prev-canc-${idx}`} className="hover:bg-muted/10">
+                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                                {canc.marquilla}
+                              </td>
+                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                                <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
+                                  {canc.nombre_tenedor || "N/A"}
+                                </span>
+                              </td>
+                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                                {presentation.label}
+                              </td>
+                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                                {canc.dia}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                                {formatCurrency(canc.valor)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                         <tr className="bg-muted/40 font-bold border-t border-border/50">
                           <td className="py-2 px-3 text-foreground" colSpan={2}>
                             TOTAL {prevMonthName.toUpperCase()}
                           </td>
                           <td className="py-2 px-3 text-foreground" colSpan={2}>
-                            {actsMar.length} Act. / {cancsMar.length} Canc.
+                            {formatMovementBreakdown(prevSummary)}
                           </td>
                           <td className="py-2 px-3 text-right text-foreground font-mono tabular-nums">
                             {formatCurrency(val.marzo?.neto || 0)}
@@ -494,54 +554,60 @@ export function ComparisonServiceCard({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/30">
-                        {actsAbr.map((act: any, idx: number) => (
-                          <tr key={`curr-act-${idx}`} className="hover:bg-muted/10">
-                            <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
-                              {act.marquilla}
-                            </td>
-                            <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
-                              <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
-                                {act.nombre_tenedor || "N/A"}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 font-bold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                              Activación
-                            </td>
-                            <td className="py-2 px-3 text-center font-semibold text-foreground">
-                              {act.dias}
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
-                              {formatCurrency(act.valor)}
-                            </td>
-                          </tr>
-                        ))}
-                        {cancsAbr.map((canc: any, idx: number) => (
-                          <tr key={`curr-canc-${idx}`} className="hover:bg-muted/10">
-                            <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
-                              {canc.marquilla}
-                            </td>
-                            <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
-                              <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
-                                {canc.nombre_tenedor || "N/A"}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                              Cancelación
-                            </td>
-                            <td className="py-2 px-3 text-center font-semibold text-foreground">
-                              {canc.dias_sin_facturar} (Inactivos)
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
-                              {formatCurrency(canc.valor)}
-                            </td>
-                          </tr>
-                        ))}
+                        {currActRows.map(({ row: act, canonicalType }: any, idx: number) => {
+                          const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
+                          return (
+                            <tr key={`curr-act-${idx}`} className="hover:bg-muted/10">
+                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                                {act.marquilla}
+                              </td>
+                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                                <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
+                                  {act.nombre_tenedor || "N/A"}
+                                </span>
+                              </td>
+                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                                {presentation.label}
+                              </td>
+                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                                {act.dias}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                                {formatCurrency(act.valor)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        {currCancRows.map(({ row: canc, canonicalType }: any, idx: number) => {
+                          const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
+                          return (
+                            <tr key={`curr-canc-${idx}`} className="hover:bg-muted/10">
+                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                                {canc.marquilla}
+                              </td>
+                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                                <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
+                                  {canc.nombre_tenedor || "N/A"}
+                                </span>
+                              </td>
+                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                                {presentation.label}
+                              </td>
+                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                                {canc.dias_sin_facturar} (Inactivos)
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                                {formatCurrency(canc.valor)}
+                              </td>
+                            </tr>
+                          );
+                        })}
                         <tr className="bg-muted/40 font-bold border-t border-border/50">
                           <td className="py-2 px-3 text-foreground" colSpan={2}>
                             TOTAL {currMonthName.toUpperCase()}
                           </td>
                           <td className="py-2 px-3 text-foreground" colSpan={2}>
-                            {actsAbr.length} Act. / {cancsAbr.length} Canc.
+                            {formatMovementBreakdown(currSummary)}
                           </td>
                           <td className="py-2 px-3 text-right text-foreground font-mono tabular-nums">
                             {formatCurrency(val.abril?.neto || 0)}
