@@ -32,7 +32,7 @@ import { EnterpriseMetric } from "@/components/ui/enterprise/EnterpriseMetric";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
 import { EnterpriseDrawer } from "@/components/ui/enterprise/EnterpriseDrawer";
 import { Comparison, ComparisonStatus } from "@/types/comparison";
-import { formatCurrency, getMonthName, getProviderLabel } from "@/lib/formatters";
+import { formatCurrency, formatPeriodRange, getProviderLabel } from "@/lib/formatters";
 
 const MONTHS_LIST = [
   { value: "01", label: "Enero" },
@@ -442,8 +442,8 @@ export default function ControlCenterPage() {
                           <td className="py-2.5 text-muted-foreground font-medium">
                             {getProviderLabel(c.provider)}
                           </td>
-                          <td className="py-2.5 text-muted-foreground font-mono font-medium">
-                            {getMonthName(c.month_previous)} → {getMonthName(c.month_current)}
+                          <td className="py-2.5 text-muted-foreground font-medium">
+                            {formatPeriodRange(c.month_previous, c.month_current)}
                           </td>
                           <td className="py-2.5">
                             <EnterpriseBadge status={c.status} />
@@ -530,8 +530,8 @@ export default function ControlCenterPage() {
                   </div>
                   <div className="flex justify-between border-b border-border/40 pb-2">
                     <span className="text-muted-foreground font-medium">Período</span>
-                    <span className="text-foreground font-bold font-mono">
-                      {getMonthName(lastCompleted.month_previous)} → {getMonthName(lastCompleted.month_current)}
+                    <span className="text-foreground font-bold">
+                      {formatPeriodRange(lastCompleted.month_previous, lastCompleted.month_current)}
                     </span>
                   </div>
                   <div className="flex justify-between border-b border-border/40 pb-2">
@@ -606,7 +606,7 @@ export default function ControlCenterPage() {
                     <div className="flex items-center gap-2 text-caption text-muted-foreground font-medium">
                       <span>{getProviderLabel(c.provider)}</span>
                       <span>•</span>
-                      <span className="font-mono">{getMonthName(c.month_previous)} → {getMonthName(c.month_current)}</span>
+                      <span>{formatPeriodRange(c.month_previous, c.month_current)}</span>
                     </div>
                   </div>
                   <div className="flex items-center gap-2.5">
@@ -882,7 +882,7 @@ export default function ControlCenterPage() {
 
                   {/* Acciones */}
                   <div className="flex justify-between items-center text-caption font-bold border-t border-border/40 pt-2.5 mt-0.5">
-                    <span className="text-muted-foreground font-medium">Período: {getMonthName(s.monthPrev)} → {getMonthName(s.monthCurr)}</span>
+                    <span className="text-muted-foreground font-medium">Período: {formatPeriodRange(s.monthPrev, s.monthCurr)}</span>
                     <button
                       onClick={() => {
                         setActiveKpi(null);

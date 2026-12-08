@@ -1,4 +1,5 @@
 import { PROVIDER_LABELS } from "@/types/comparison";
+import { getMonthLabelFromNumber, parseYearMonth } from "./periodGovernance";
 
 /**
  * formatCurrency — Formateador de moneda unificado para pesos colombianos (COP).
@@ -17,11 +18,42 @@ export function formatCurrency(val?: number | null): string {
  */
 export function getMonthName(dateStr?: string): string {
   if (!dateStr) return "";
-  // Soporta formatos YYYY-MM y YYYY-MM-DD agregando la hora local al mediodía para evitar zonas horarias
   const parsedStr = dateStr.length === 7 ? `${dateStr}-01` : dateStr;
+  const ym = parseYearMonth(parsedStr);
+  if (ym) {
+    return getMonthLabelFromNumber(ym.month);
+  }
   const date = new Date(parsedStr + "T12:00:00");
+  if (Number.isNaN(date.getTime())) return "";
   const month = date.toLocaleDateString("es-ES", { month: "long" });
   return month.charAt(0).toUpperCase() + month.slice(1);
+}
+
+/**
+ * formatMonthYear — Formatea una fecha YYYY-MM-DD / YYYY-MM como "Mes Año" (ej. "Marzo 2026").
+ */
+export function formatMonthYear(dateStr?: string): string {
+  if (!dateStr) return "";
+  const parsedStr = dateStr.length === 7 ? `${dateStr}-01` : dateStr;
+  const ym = parseYearMonth(parsedStr);
+  if (ym) {
+    return `${getMonthLabelFromNumber(ym.month)} ${ym.year}`;
+  }
+  const date = new Date(parsedStr + "T12:00:00");
+  if (Number.isNaN(date.getTime())) return dateStr;
+  const month = date.toLocaleDateString("es-ES", { month: "long" });
+  const cap = month.charAt(0).toUpperCase() + month.slice(1);
+  return `${cap} ${date.getFullYear()}`;
+}
+
+/**
+ * formatPeriodRange — Formatea un rango de período incluyendo años (ej. "Marzo 2026 → Abril 2026").
+ */
+export function formatPeriodRange(prevStr?: string, currStr?: string): string {
+  const prev = formatMonthYear(prevStr);
+  const curr = formatMonthYear(currStr);
+  if (!prev && !curr) return "Período por definir";
+  return `${prev || "?"} → ${curr || "?"}`;
 }
 
 /**

@@ -11,6 +11,11 @@ from pydantic import BaseModel, Field, model_validator
 
 from src.domain.enums.comparison_status_enum import ComparisonStatusEnum
 from src.domain.enums.provider_enum import ProviderEnum
+from src.domain.services.period_governance import (
+    PeriodValidationError,
+    derive_previous_month,
+    validate_comparison_period,
+)
 
 
 # ================================================================ #
@@ -22,13 +27,26 @@ class ComparisonCreate(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=255, description="Nombre descriptivo de la comparación")
     provider: ProviderEnum = Field(..., description="Proveedor: CLARO_FIJO | CW | MOVISTAR_FIJO | UFINET")
-    month_previous: date = Field(..., description="Mes anterior (fecha de inicio del período anterior)")
-    month_current: date = Field(..., description="Mes actual (fecha de inicio del período actual)")
+    month_previous: Optional[date] = Field(
+        default=None,
+        description="Mes anterior (opcional: se deriva automáticamente como el mes inmediatamente previo a month_current)",
+    )
+    month_current: date = Field(..., description="Mes actual a auditar (día 1 del mes, formato YYYY-MM-01)")
 
     @model_validator(mode="after")
     def validate_months(self) -> "ComparisonCreate":
-        if self.month_previous >= self.month_current:
-            raise ValueError("month_previous debe ser anterior a month_current")
+        cleaned_name = self.name.strip()
+        if len(cleaned_name) < 3:
+            raise ValueError("El nombre de la comparación debe tener al menos 3 caracteres.")
+        self.name = cleaned_name
+
+        try:
+            derived_prev = derive_previous_month(self.month_current)
+            if self.month_previous is None:
+                self.month_previous = derived_prev
+            validate_comparison_period(self.month_previous, self.month_current)
+        except PeriodValidationError as exc:
+            raise ValueError(str(exc)) from exc
         return self
 
     model_config = {"json_schema_extra": {

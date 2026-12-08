@@ -14,7 +14,7 @@ import {
 import { Comparison, ComparisonStatus } from "@/types/comparison";
 import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
-import { formatCurrency, getMonthName, getProviderLabel } from "@/lib/formatters";
+import { formatCurrency, formatPeriodRange, getProviderLabel } from "@/lib/formatters";
 
 interface ComparisonDetailExecutiveSummaryProps {
   comparison: Comparison;
@@ -48,8 +48,7 @@ export function ComparisonDetailExecutiveSummary({
   const filesCount = filesMap.size;
 
   const providerName = getProviderLabel(comparison.provider);
-  const prevMonthName = getMonthName(comparison.month_previous);
-  const currMonthName = getMonthName(comparison.month_current);
+  const periodRange = formatPeriodRange(comparison.month_previous, comparison.month_current);
 
   return (
     <EnterpriseCard
@@ -116,8 +115,8 @@ export function ComparisonDetailExecutiveSummary({
               <span className="text-[11px] font-bold uppercase tracking-wider">Período Auditado</span>
               <Calendar className="h-4 w-4 text-muted-foreground" />
             </div>
-            <p className="text-body-sm font-bold text-foreground font-mono">
-              {prevMonthName} → {currMonthName}
+            <p className="text-body-sm font-bold text-foreground">
+              {periodRange}
             </p>
             <p className="text-[11px] text-muted-foreground font-medium">
               {filesCount}/3 archivos de soporte cargados

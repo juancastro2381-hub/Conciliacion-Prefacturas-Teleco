@@ -6,7 +6,7 @@ import { STATUS_STYLING } from "@/lib/constants/status";
 import { ROUTES } from "@/lib/constants/routes";
 import { Button } from "@/components/ui/button";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
-import { getProviderLabel, getMonthName } from "@/lib/formatters";
+import { getProviderLabel, formatMonthYear } from "@/lib/formatters";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,7 +76,7 @@ export const getComparisonColumns = (
     ),
     cell: ({ row }) => {
       const dateStr = row.original.month_previous;
-      return <span className="text-body-sm font-bold text-muted-foreground">{getMonthName(dateStr)}</span>;
+      return <span className="text-body-sm font-bold text-muted-foreground">{formatMonthYear(dateStr)}</span>;
     },
   },
   {
@@ -86,7 +86,7 @@ export const getComparisonColumns = (
     ),
     cell: ({ row }) => {
       const dateStr = row.original.month_current;
-      return <span className="text-body-sm font-bold text-muted-foreground">{getMonthName(dateStr)}</span>;
+      return <span className="text-body-sm font-bold text-muted-foreground">{formatMonthYear(dateStr)}</span>;
     },
   },
   {

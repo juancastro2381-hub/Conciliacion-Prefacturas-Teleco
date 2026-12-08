@@ -1,11 +1,10 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Loader2, PlusCircle } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calendar, Loader2, Sparkles } from "lucide-react";
 
 import { ProviderSelect } from "@/components/comparison/form/ProviderSelect";
 import { MonthSelector } from "@/components/comparison/form/MonthSelector";
@@ -15,28 +14,17 @@ import { EnterprisePanel } from "@/components/ui/enterprise/EnterprisePanel";
 import { EnterpriseAlert } from "@/components/ui/enterprise/EnterpriseAlert";
 import { ComparisonService } from "@/lib/services/comparison.service";
 import { notify } from "@/lib/services/notify";
-import { PROVIDER_LABELS } from "@/types/comparison";
-
-// Esquema de validación usando Zod
-const comparisonSchema = z.object({
-  name: z.string().min(3, "El nombre debe tener al menos 3 caracteres.").max(100),
-  provider: z.string().min(1, "Debe seleccionar un proveedor."),
-  month_previous: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Formato de mes anterior inválido (YYYY-MM-DD)."),
-  month_current: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Formato de mes actual inválido (YYYY-MM-DD)."),
-}).refine(
-  (data) => {
-    // Validar que mes_anterior < mes_actual
-    const prev = new Date(data.month_previous);
-    const curr = new Date(data.month_current);
-    return prev < curr;
-  },
-  {
-    message: "El mes anterior debe ser menor que el mes actual.",
-    path: ["month_current"],
-  }
-);
-
-type ComparisonFormValues = z.infer<typeof comparisonSchema>;
+import { formatMonthYear, formatPeriodRange, getProviderLabel } from "@/lib/formatters";
+import {
+  comparisonSchema,
+  type ComparisonFormValues,
+} from "@/lib/schemas/comparison.schema";
+import {
+  buildSuggestedComparisonName,
+  derivePreviousMonthIso,
+  detectNameYearMismatch,
+  isAnnualCrossoverPeriod,
+} from "@/lib/periodGovernance";
 
 export function ComparisonForm() {
   const router = useRouter();
@@ -48,13 +36,14 @@ export function ComparisonForm() {
     handleSubmit,
     control,
     watch,
+    setValue,
     trigger,
     formState: { errors },
   } = useForm<ComparisonFormValues>({
     resolver: zodResolver(comparisonSchema),
     defaultValues: {
       name: "",
-      provider: "",
+      provider: undefined,
       month_previous: "",
       month_current: "",
     },
@@ -66,15 +55,33 @@ export function ComparisonForm() {
   const monthPrevValue = watch("month_previous");
   const monthCurrValue = watch("month_current");
 
-  // Validar si es cruce de vigencia (Diciembre a Enero)
-  let isCrossover = false;
-  if (monthPrevValue && monthCurrValue) {
-    const prevMonth = monthPrevValue.substring(5, 7);
-    const currMonth = monthCurrValue.substring(5, 7);
-    if (prevMonth === "12" && currMonth === "01") {
-      isCrossover = true;
+  // Derivar automáticamente month_previous consecutivo cuando cambia month_current
+  useEffect(() => {
+    const derived = derivePreviousMonthIso(monthCurrValue);
+    if (derived && derived !== monthPrevValue) {
+      setValue("month_previous", derived, { shouldValidate: true });
+    } else if (!monthCurrValue && monthPrevValue) {
+      setValue("month_previous", "", { shouldValidate: false });
     }
-  }
+  }, [monthCurrValue, monthPrevValue, setValue]);
+
+  const isCrossover = isAnnualCrossoverPeriod(monthPrevValue, monthCurrValue);
+  const nameYearWarning = detectNameYearMismatch(
+    nameValue || "",
+    monthPrevValue,
+    monthCurrValue
+  );
+  const providerDisplay = providerValue ? getProviderLabel(providerValue) : "";
+  const suggestedName = buildSuggestedComparisonName(
+    providerDisplay,
+    monthPrevValue,
+    monthCurrValue
+  );
+
+  const handleApplySuggestedName = () => {
+    if (!suggestedName) return;
+    setValue("name", suggestedName, { shouldValidate: true, shouldDirty: true });
+  };
 
   const handleNextStep = async () => {
     let fieldsToValidate: ("name" | "provider" | "month_previous" | "month_current")[] = [];
@@ -186,32 +193,80 @@ export function ComparisonForm() {
             {/* Paso 2 */}
             {step === 2 && (
               <div className="space-y-5 animate-in fade-in duration-200">
-                <h3 className="text-h3 font-bold text-foreground">Paso 2: Rango del Período</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <MonthSelector
-                    control={control}
-                    name="month_previous"
-                    label="Mes Anterior (Diciembre o de Referencia)"
-                    required
-                    disabled={isFormDisabled}
-                    error={errors.month_previous?.message}
-                  />
+                <div>
+                  <h3 className="text-h3 font-bold text-foreground">Paso 2: Período a Auditar</h3>
+                  <p className="text-body-sm text-muted-foreground mt-1">
+                    Seleccione únicamente el mes actual a auditar. El mes anterior se deriva automáticamente como el mes calendario inmediatamente previo.
+                  </p>
+                </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                   <MonthSelector
                     control={control}
                     name="month_current"
-                    label="Mes Actual (Enero o en curso)"
+                    label="Mes Actual a Auditar"
                     required
                     disabled={isFormDisabled}
                     error={errors.month_current?.message}
+                    helperText="Solo períodos mensuales válidos hasta el mes en curso."
                   />
+
+                  <div className="space-y-2 select-none">
+                    <span className="text-sm font-semibold text-foreground block">
+                      Mes Anterior (Derivado automáticamente)
+                    </span>
+                    <div className="h-10 px-3 rounded-md border border-border/70 bg-muted/30 flex items-center justify-between text-body-sm font-semibold text-foreground">
+                      <span className="flex items-center gap-2">
+                        <Calendar className="h-4 w-4 text-primary shrink-0" />
+                        {monthPrevValue ? formatMonthYear(monthPrevValue) : "Pendiente de mes actual"}
+                      </span>
+                      {monthPrevValue && (
+                        <span className="text-caption font-mono text-muted-foreground">
+                          {monthPrevValue}
+                        </span>
+                      )}
+                    </div>
+                    {errors.month_previous ? (
+                      <p className="text-xs font-semibold text-destructive" role="alert">
+                        {errors.month_previous.message}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-muted-foreground">
+                        Garantiza comparación estricta de meses consecutivos.
+                      </p>
+                    )}
+                  </div>
                 </div>
+
+                {suggestedName && nameValue !== suggestedName && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-muted/20 border border-border/60 text-caption">
+                    <span className="text-muted-foreground">
+                      Nombre sugerido: <strong className="text-foreground">{suggestedName}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleApplySuggestedName}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-primary/10 hover:bg-primary/15 text-primary font-bold border border-primary/20 transition-colors cursor-pointer shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Aplicar al nombre
+                    </button>
+                  </div>
+                )}
+
+                {nameYearWarning && (
+                  <EnterpriseAlert
+                    type="warning"
+                    title="Posible discrepancia entre nombre y período"
+                    description={nameYearWarning}
+                  />
+                )}
 
                 {isCrossover && (
                   <EnterpriseAlert
                     type="warning"
-                    title="Ajuste Tarifario Parametrizado Activo"
-                    description="Se detectó una comparación Diciembre → Enero. El motor de conciliación buscará automáticamente las tarifas de vigencia anual digitalizadas en base de datos para PASS."
+                    title="Cruce de Vigencia Anual Detectado (Diciembre → Enero)"
+                    description="Se detectó un cruce consecutivo entre diciembre y enero del año siguiente. El motor aplicará la tasa anual vigente configurada para el proveedor."
                   />
                 )}
               </div>
@@ -224,6 +279,13 @@ export function ComparisonForm() {
                 <p className="text-body-sm text-muted-foreground leading-relaxed">
                   Verifique los parámetros ingresados. Una vez creada la comparación en borrador, podrá cargar los archivos correspondientes (prefacturas y backup de novedades).
                 </p>
+                {nameYearWarning && (
+                  <EnterpriseAlert
+                    type="warning"
+                    title="Verifique el nombre del proceso"
+                    description={nameYearWarning}
+                  />
+                )}
                 <div className="bg-muted/30 p-4 rounded-xl border border-border/60 space-y-3 text-body-sm leading-normal">
                   <div className="flex justify-between border-b border-border/40 pb-2">
                     <span className="text-muted-foreground">Nombre:</span>
@@ -231,20 +293,20 @@ export function ComparisonForm() {
                   </div>
                   <div className="flex justify-between border-b border-border/40 pb-2">
                     <span className="text-muted-foreground">Operador:</span>
-                    <span className="font-bold text-foreground">{(PROVIDER_LABELS as any)[providerValue] || providerValue}</span>
+                    <span className="font-bold text-foreground">{providerDisplay || providerValue}</span>
                   </div>
                   <div className="flex justify-between border-b border-border/40 pb-2">
                     <span className="text-muted-foreground">Mes Anterior:</span>
-                    <span className="font-bold text-foreground font-mono">{monthPrevValue}</span>
+                    <span className="font-bold text-foreground">{formatMonthYear(monthPrevValue)}</span>
                   </div>
                   <div className="flex justify-between border-b border-border/40 pb-2">
                     <span className="text-muted-foreground">Mes Actual:</span>
-                    <span className="font-bold text-foreground font-mono">{monthCurrValue}</span>
+                    <span className="font-bold text-foreground">{formatMonthYear(monthCurrValue)}</span>
                   </div>
                   {isCrossover && (
                     <div className="flex justify-between text-emerald-600 font-bold">
                       <span>Cruce de Vigencia (Dic → Ene):</span>
-                      <span>Sí (Tasa de ajuste aplicable)</span>
+                      <span>Sí (Tasa anual aplicable)</span>
                     </div>
                   )}
                 </div>
@@ -307,13 +369,15 @@ export function ComparisonForm() {
           <div className="h-px bg-border/40" />
           <div>
             <span className="font-bold text-muted-foreground uppercase text-caption block">Proveedor seleccionado</span>
-            <p className="font-bold text-primary mt-0.5">{providerValue ? ((PROVIDER_LABELS as any)[providerValue] || providerValue) : "No seleccionado"}</p>
+            <p className="font-bold text-primary mt-0.5">{providerDisplay || "No seleccionado"}</p>
           </div>
           <div className="h-px bg-border/40" />
           <div>
             <span className="font-bold text-muted-foreground uppercase text-caption block">Fechas del Período</span>
-            <p className="font-mono text-foreground font-bold mt-0.5">
-              {monthPrevValue ? `${monthPrevValue}` : "Dic"} → {monthCurrValue ? `${monthCurrValue}` : "Ene"}
+            <p className="text-foreground font-bold mt-0.5">
+              {monthPrevValue || monthCurrValue
+                ? formatPeriodRange(monthPrevValue, monthCurrValue)
+                : "Por definir"}
             </p>
           </div>
           <div className="h-px bg-border/40" />
@@ -321,7 +385,7 @@ export function ComparisonForm() {
             <span className="font-bold text-foreground flex items-center gap-1 mb-1">
               💡 Guía del Analista
             </span>
-            Defina el proveedor y meses correctos. El sistema validará que el mes anterior sea menor al mes actual antes de habilitar el siguiente paso.
+            Seleccione el proveedor y el mes actual a auditar. El sistema derivará el mes anterior consecutivo y bloqueará períodos futuros o duplicados activos.
           </div>
         </div>
       </EnterprisePanel>

@@ -8,6 +8,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  SPANISH_MONTHS,
+  getDynamicYears,
+  isFuturePeriod,
+} from "@/lib/periodGovernance";
 
 interface MonthSelectorProps {
   control: any;
@@ -20,22 +25,6 @@ interface MonthSelectorProps {
   helperText?: string;
 }
 
-const YEARS = ["2024", "2025", "2026", "2027"];
-const MONTHS = [
-  { value: "01", label: "Enero" },
-  { value: "02", label: "Febrero" },
-  { value: "03", label: "Marzo" },
-  { value: "04", label: "Abril" },
-  { value: "05", label: "Mayo" },
-  { value: "06", label: "Junio" },
-  { value: "07", label: "Julio" },
-  { value: "08", label: "Agosto" },
-  { value: "09", label: "Septiembre" },
-  { value: "10", label: "Octubre" },
-  { value: "11", label: "Noviembre" },
-  { value: "12", label: "Diciembre" },
-];
-
 export function MonthSelector({
   control,
   name,
@@ -47,6 +36,10 @@ export function MonthSelector({
   helperText,
 }: MonthSelectorProps) {
   const isInputDisabled = disabled || loading;
+  const now = new Date();
+  const years = getDynamicYears(now);
+  const currentCalendarYear = String(now.getFullYear());
+  const currentCalendarMonthNum = now.getMonth() + 1;
 
   return (
     <div className="space-y-2 select-none">
@@ -58,28 +51,45 @@ export function MonthSelector({
         name={name}
         control={control}
         render={({ field }) => {
-          // Parse value YYYY-MM-01
           const currentValue = field.value ?? "";
-          const [currentYear, currentMonth] = currentValue
+          const [selectedYear, selectedMonth] = currentValue
             ? currentValue.split("-")
             : ["", ""];
 
-          const handleYearChange = (year: string) => {
-            const month = currentMonth || "01";
-            field.onChange(`${year}-${month}-01`);
+          const handleYearChange = (yearStr: string) => {
+            const yrNum = Number.parseInt(yearStr, 10);
+            let targetMonth = selectedMonth || String(currentCalendarMonthNum).padStart(2, "0");
+            const moNum = Number.parseInt(targetMonth, 10);
+            if (isFuturePeriod(yrNum, moNum, now)) {
+              targetMonth = String(currentCalendarMonthNum).padStart(2, "0");
+            }
+            field.onChange(`${yearStr}-${targetMonth}-01`);
           };
 
-          const handleMonthChange = (month: string) => {
-            const year = currentYear || "2025";
-            field.onChange(`${year}-${month}-01`);
+          const handleMonthChange = (monthStr: string) => {
+            const moNum = Number.parseInt(monthStr, 10);
+            let targetYear = selectedYear;
+            if (!targetYear) {
+              targetYear = isFuturePeriod(now.getFullYear(), moNum, now)
+                ? String(now.getFullYear() - 1)
+                : currentCalendarYear;
+            } else {
+              const yrNum = Number.parseInt(targetYear, 10);
+              if (isFuturePeriod(yrNum, moNum, now)) {
+                return;
+              }
+            }
+            field.onChange(`${targetYear}-${monthStr}-01`);
           };
+
+          const parsedYearNum = selectedYear ? Number.parseInt(selectedYear, 10) : now.getFullYear();
 
           return (
             <div className="flex gap-2 relative">
-              {/* Year Select */}
+              {/* Year Select (dinámico sin años futuros) */}
               <div className="flex-1">
                 <Select
-                  value={currentYear || undefined}
+                  value={selectedYear || undefined}
                   onValueChange={handleYearChange}
                   disabled={isInputDisabled}
                 >
@@ -91,7 +101,7 @@ export function MonthSelector({
                     <SelectValue placeholder="Año" />
                   </SelectTrigger>
                   <SelectContent side="bottom">
-                    {YEARS.map((y) => (
+                    {years.map((y) => (
                       <SelectItem key={y} value={y}>
                         {y}
                       </SelectItem>
@@ -100,10 +110,10 @@ export function MonthSelector({
                 </Select>
               </div>
 
-              {/* Month Select */}
+              {/* Month Select (meses futuros bloqueados) */}
               <div className="flex-1">
                 <Select
-                  value={currentMonth || undefined}
+                  value={selectedMonth || undefined}
                   onValueChange={handleMonthChange}
                   disabled={isInputDisabled}
                 >
@@ -115,11 +125,17 @@ export function MonthSelector({
                     <SelectValue placeholder="Mes" />
                   </SelectTrigger>
                   <SelectContent side="bottom">
-                    {MONTHS.map((m) => (
-                      <SelectItem key={m.value} value={m.value}>
-                        {m.label}
-                      </SelectItem>
-                    ))}
+                    {SPANISH_MONTHS.map((m) => {
+                      const mNum = Number.parseInt(m.value, 10);
+                      const isDisabledMonth = selectedYear
+                        ? isFuturePeriod(parsedYearNum, mNum, now)
+                        : false;
+                      return (
+                        <SelectItem key={m.value} value={m.value} disabled={isDisabledMonth}>
+                          {m.label}
+                        </SelectItem>
+                      );
+                    })}
                   </SelectContent>
                 </Select>
               </div>

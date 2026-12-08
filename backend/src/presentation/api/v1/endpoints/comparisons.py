@@ -21,6 +21,11 @@ from src.application.use_cases.comparisons.get_comparison import GetComparisonUs
 from src.application.use_cases.comparisons.list_comparisons import ListComparisonsUseCase
 from src.application.dtos.comparison_dto import CreateComparisonDTO
 from src.domain.exceptions.revalidation_exceptions import ComparisonLifecycleLockError
+from src.domain.services.period_governance import (
+    DuplicateActiveComparisonError,
+    PeriodValidationError,
+    derive_previous_month,
+)
 from src.presentation.api.dependencies import (
     get_comparison_use_case,
     get_create_comparison_use_case,
@@ -92,14 +97,37 @@ async def create_comparison(
     payload: ComparisonCreate,
     use_case: CreateComparisonUseCase = Depends(get_create_comparison_use_case),
 ) -> ComparisonResponse:
+    month_previous = payload.month_previous or derive_previous_month(payload.month_current)
     dto = CreateComparisonDTO(
         name=payload.name,
         provider=payload.provider,
-        month_previous=payload.month_previous,
+        month_previous=month_previous,
         month_current=payload.month_current,
     )
-    result = await use_case.execute(dto)
-    return ComparisonResponse.model_validate(result.__dict__)
+    try:
+        result = await use_case.execute(dto)
+        return ComparisonResponse.model_validate(result.__dict__)
+    except PeriodValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "error_code": "INVALID_COMPARISON_PERIOD",
+                "message": str(exc),
+            },
+        ) from exc
+    except DuplicateActiveComparisonError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "DUPLICATE_ACTIVE_COMPARISON",
+                "message": str(exc),
+                "existing_comparison_id": exc.existing_comparison_id,
+                "provider": exc.provider,
+                "month_previous": exc.month_previous.isoformat(),
+                "month_current": exc.month_current.isoformat(),
+                "existing_status": exc.existing_status,
+            },
+        ) from exc
 
 
 # ------------------------------------------------------------------ #

@@ -18,7 +18,12 @@ export const MESSAGES = {
   validation: {
     required: "Este campo es obligatorio.",
     minLength: (min: number) => `Debe tener al menos ${min} caracteres.`,
-    invalidPeriod: "El Mes Anterior debe ser cronológicamente previo al Mes Actual.",
+    invalidPeriod:
+      "El período debe corresponder a meses calendario consecutivos (Día 1) y no puede ser futuro.",
+    futurePeriod: "No se permiten períodos futuros.",
+    invalidDay: "La fecha del período debe corresponder al día 1 del mes.",
+    nonConsecutive:
+      "El mes anterior debe corresponder exactamente al mes inmediatamente previo al mes actual.",
   },
   comparison: {
     new: "Nueva Comparación",

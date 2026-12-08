@@ -4,7 +4,8 @@ Todas las queries activas filtran is_deleted = FALSE.
 El método delete() es siempre un soft delete.
 """
 import logging
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -12,6 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.domain.entities.comparison import Comparison
 from src.domain.enums.comparison_status_enum import ComparisonStatusEnum
+from src.domain.enums.log_event_type_enum import LogEventTypeEnum
+from src.domain.enums.log_severity_enum import LogSeverityEnum
 from src.domain.enums.provider_enum import ProviderEnum
 from src.domain.repositories.comparison_repository import ComparisonRepository
 from src.domain.services.comparison_lifecycle_policy import (
@@ -20,6 +23,7 @@ from src.domain.services.comparison_lifecycle_policy import (
     lock_and_load_active_comparison,
     rollback_if_in_transaction,
 )
+from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 
 logger = logging.getLogger(__name__)
@@ -41,6 +45,54 @@ class ComparisonRepositoryImpl(ComparisonRepository):
         await self.session.commit()
         await self.session.refresh(model)
         logger.debug(f"ComparisonRepo | created id={model.id}")
+        return self._to_entity(model)
+
+    async def find_active_by_provider_and_period(
+        self,
+        provider: ProviderEnum,
+        month_previous: date,
+        month_current: date,
+    ) -> Comparison | None:
+        """Busca una comparación activa (is_deleted = FALSE) para el mismo proveedor y período."""
+        result = await self.session.execute(
+            select(ComparisonModel)
+            .where(
+                ComparisonModel.provider == provider.value,
+                ComparisonModel.month_previous == month_previous,
+                ComparisonModel.month_current == month_current,
+                ComparisonModel.is_deleted.is_(False),
+            )
+            .order_by(ComparisonModel.created_at.desc())
+            .limit(1)
+        )
+        model = result.scalars().first()
+        return self._to_entity(model) if model else None
+
+    async def create_with_audit_log(
+        self,
+        entity: Comparison,
+        log_message: str,
+    ) -> Comparison:
+        """Crea la comparación y persiste COMPARISON_CREATED en una única transacción atómica."""
+        model = self._to_model(entity)
+        audit_log = ComparisonLogModel(
+            id=uuid.uuid4(),
+            comparison_id=entity.id,
+            event_type=LogEventTypeEnum.COMPARISON_CREATED,
+            severity=LogSeverityEnum.INFO,
+            message=log_message,
+        )
+        try:
+            self.session.add(model)
+            await self.session.flush()
+            self.session.add(audit_log)
+            await self.session.commit()
+        except Exception:
+            await rollback_if_in_transaction(self.session)
+            raise
+
+        await self.session.refresh(model)
+        logger.debug(f"ComparisonRepo | created id={model.id} with COMPARISON_CREATED audit log")
         return self._to_entity(model)
 
     async def get_by_id(self, id: UUID) -> Comparison | None:

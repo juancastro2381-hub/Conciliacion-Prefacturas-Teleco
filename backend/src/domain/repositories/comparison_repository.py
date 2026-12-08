@@ -3,10 +3,12 @@ ComparisonRepository — Contrato de repositorio para la entidad Comparison.
 Extiende BaseRepository con operaciones específicas de comparaciones.
 """
 from abc import abstractmethod
+from datetime import date
 from typing import Optional
 from uuid import UUID
 
 from src.domain.entities.comparison import Comparison
+from src.domain.enums.provider_enum import ProviderEnum
 from src.domain.repositories.base_repository import BaseRepository
 
 
@@ -41,4 +43,23 @@ class ComparisonRepository(BaseRepository[Comparison, UUID]):
         Realiza soft delete: marca is_deleted=TRUE y deleted_at=now().
         Retorna True si se eliminó, False si no existía o ya estaba eliminada.
         """
+        ...
+
+    @abstractmethod
+    async def find_active_by_provider_and_period(
+        self,
+        provider: ProviderEnum,
+        month_previous: date,
+        month_current: date,
+    ) -> Optional[Comparison]:
+        """Busca una comparación activa (is_deleted = FALSE) para el mismo proveedor y período."""
+        ...
+
+    @abstractmethod
+    async def create_with_audit_log(
+        self,
+        entity: Comparison,
+        log_message: str,
+    ) -> Comparison:
+        """Crea la comparación y registra atómicamente el evento COMPARISON_CREATED."""
         ...
