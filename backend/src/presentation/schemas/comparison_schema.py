@@ -71,6 +71,7 @@ class UploadedFileResponse(BaseModel):
     file_name: str
     original_file_name: Optional[str]
     file_size: Optional[int]
+    mime_type: Optional[str] = None
     storage_type: str
     uploaded_at: datetime
 

@@ -6,14 +6,86 @@ import zipfile
 import xml.etree.ElementTree as ET
 import datetime
 import os
+import posixpath
 import re
 import unicodedata
 import logging
+from typing import Optional
 from src.domain.services.commercial_calendar import normalize_dias_facturacion
 
 logger = logging.getLogger(__name__)
 
 NS = {'ns': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+_PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_OFFICE_DOC_REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+DEFAULT_MAX_XLSX_UNCOMPRESSED_BYTES = 250 * 1024 * 1024
+_UNSAFE_XML_PATTERN = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def _parse_xml_safely(xml_bytes: bytes) -> ET.Element:
+    """Parsea XML de un paquete XLSX rechazando declaraciones DOCTYPE/ENTITY."""
+    if _UNSAFE_XML_PATTERN.search(xml_bytes):
+        raise ValueError("Declaración XML insegura (DOCTYPE/ENTITY) detectada en el archivo XLSX.")
+    return ET.fromstring(xml_bytes)
+
+
+def validate_xlsx_zip_safety(
+    xlsx: zipfile.ZipFile,
+    max_uncompressed_bytes: Optional[int] = None,
+) -> int:
+    """
+    Valida que el contenedor ZIP/XLSX no contenga traversal, entradas cifradas
+    ni bombas de descompresión por encima del límite configurado.
+    """
+    limit = (
+        int(max_uncompressed_bytes)
+        if max_uncompressed_bytes is not None
+        else DEFAULT_MAX_XLSX_UNCOMPRESSED_BYTES
+    )
+    total_uncompressed = 0
+    for info in xlsx.infolist():
+        if info.flag_bits & 0x1:
+            raise ValueError("El archivo XLSX contiene entradas cifradas no soportadas.")
+        normalized = info.filename.replace("\\", "/")
+        parts = [p for p in normalized.split("/") if p]
+        if normalized.startswith("/") or ".." in parts or (":" in parts[0] if parts else False):
+            raise ValueError(f"Ruta de entrada insegura dentro del contenedor XLSX: {info.filename}")
+        if info.file_size < 0:
+            raise ValueError("Tamaño descomprimido inválido en entrada XLSX.")
+        total_uncompressed += info.file_size
+        if total_uncompressed > limit:
+            raise ValueError(
+                f"El contenido descomprimido del XLSX ({total_uncompressed} bytes) excede "
+                f"el límite permitido ({limit} bytes)."
+            )
+    return total_uncompressed
+
+
+def resolve_sheet_targets(xlsx: zipfile.ZipFile) -> dict[str, str]:
+    """Resuelve relaciones rId -> ruta interna en xl/ desde xl/_rels/workbook.xml.rels."""
+    targets: dict[str, str] = {}
+    try:
+        rels_data = xlsx.read("xl/_rels/workbook.xml.rels")
+    except KeyError:
+        return targets
+
+    rels_root = _parse_xml_safely(rels_data)
+    for rel in rels_root:
+        tag_name = rel.tag.rsplit("}", 1)[-1]
+        if tag_name != "Relationship":
+            continue
+        r_id = rel.attrib.get("Id")
+        target = (rel.attrib.get("Target") or "").replace("\\", "/").strip()
+        if not r_id or not target:
+            continue
+        if target.startswith("/"):
+            resolved = target.lstrip("/")
+        elif target.startswith("xl/"):
+            resolved = posixpath.normpath(target)
+        else:
+            resolved = posixpath.normpath(posixpath.join("xl", target))
+        targets[r_id] = resolved
+    return targets
 
 
 def col_letter_to_index(col: str) -> int:
@@ -164,7 +236,7 @@ def get_shared_strings(xlsx: zipfile.ZipFile) -> list[str]:
     strings = []
     try:
         data = xlsx.read('xl/sharedStrings.xml')
-        root = ET.fromstring(data)
+        root = _parse_xml_safely(data)
         for si in root.findall('.//ns:si', NS):
             # Concatenar todos los elementos de texto <t> dentro de <si>
             val = "".join(t.text or "" for t in si.findall('.//ns:t', NS))
@@ -175,56 +247,99 @@ def get_shared_strings(xlsx: zipfile.ZipFile) -> list[str]:
 
 
 def get_sheet_names(xlsx: zipfile.ZipFile) -> list[dict]:
-    """Extrae los nombres y IDs de las hojas del libro."""
+    """Extrae los nombres, IDs y ruta de hoja resuelta por r:id del libro."""
     data = xlsx.read('xl/workbook.xml')
-    root = ET.fromstring(data)
+    root = _parse_xml_safely(data)
+    rel_targets = resolve_sheet_targets(xlsx)
     sheets = []
-    for s in root.findall('.//ns:sheet', NS):
+    for idx, s in enumerate(root.findall('.//ns:sheet', NS), start=1):
+        r_id = s.attrib.get(_OFFICE_DOC_REL_ID)
+        target = rel_targets.get(r_id) if r_id else None
+        if not target:
+            target = f"xl/worksheets/sheet{idx}.xml"
         sheets.append({
             "name": s.attrib.get('name', '').strip(),
             "id": s.attrib.get('sheetId'),
-            "r_id": s.attrib.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id')
+            "r_id": r_id,
+            "target": target,
         })
     return sheets
 
 
-def get_sheet_rows(xlsx: zipfile.ZipFile, sheet_idx: int, shared_strings: list[str], max_row: int = None) -> dict[int, dict[str, str]]:
+def _extract_inline_string(cell_el: ET.Element) -> str:
+    """Extrae texto desde <is><t>...</t></is> o texto enriquecido <is><r><t>...</t></r></is>."""
+    is_el = cell_el.find('ns:is', NS)
+    if is_el is None:
+        return ""
+    return "".join(t_el.text or "" for t_el in is_el.findall('.//ns:t', NS))
+
+
+def get_sheet_rows(
+    xlsx: zipfile.ZipFile,
+    sheet_idx: int,
+    shared_strings: list[str],
+    max_row: int = None,
+    sheet_target: Optional[str] = None,
+) -> dict[int, dict[str, str]]:
     """
     Retorna un diccionario de filas:
     row_num -> {col_letter: value_or_formula}
     """
     rows = {}
-    try:
-        # Intentamos leer por sheet_idx
-        data = xlsx.read(f'xl/worksheets/sheet{sheet_idx}.xml')
-    except KeyError:
-        # Si falla, intentamos buscar en las relaciones de xl/workbook.xml.rels
+    data: Optional[bytes] = None
+    candidate_targets: list[str] = []
+    if sheet_target:
+        candidate_targets.append(sheet_target)
+    else:
+        try:
+            sheets = get_sheet_names(xlsx)
+            if 1 <= sheet_idx <= len(sheets) and sheets[sheet_idx - 1].get("target"):
+                candidate_targets.append(sheets[sheet_idx - 1]["target"])
+        except KeyError:
+            pass
+        candidate_targets.append(f'xl/worksheets/sheet{sheet_idx}.xml')
+
+    for target in candidate_targets:
+        try:
+            data = xlsx.read(target)
+            break
+        except KeyError:
+            continue
+
+    if data is None:
         try:
             zip_files = xlsx.namelist()
-            sheet_files = [f for f in zip_files if f.startswith('xl/worksheets/sheet')]
-            sheet_files.sort(key=lambda x: int(re.findall(r'\d+', x)[0]))
+            sheet_files = [f for f in zip_files if f.startswith('xl/worksheets/sheet') and f.endswith('.xml')]
+            sheet_files.sort(key=lambda x: int(re.findall(r'\d+', x)[-1]))
             data = xlsx.read(sheet_files[sheet_idx - 1])
         except Exception:
             return {}
 
-    root = ET.fromstring(data)
+    root = _parse_xml_safely(data)
     for r in root.findall('.//ns:row', NS):
-        r_num = int(r.attrib.get('r'))
+        r_attr = r.attrib.get('r')
+        if not r_attr:
+            continue
+        r_num = int(r_attr)
         if max_row and r_num > max_row:
             continue
         cells = {}
         for c in r.findall('.//ns:c', NS):
-            ref = c.attrib.get('r')
+            ref = c.attrib.get('r', '')
             col = "".join(ch for ch in ref if ch.isalpha())
+            if not col:
+                continue
             t = c.attrib.get('t')
-            v_el = c.find('ns:v', NS)
-            f_el = c.find('ns:f', NS)
-            val = v_el.text if v_el is not None else ""
-            if t == 's' and val:
-                try:
-                    val = shared_strings[int(val)]
-                except (IndexError, ValueError):
-                    pass
+            if t == 'inlineStr':
+                val = _extract_inline_string(c)
+            else:
+                v_el = c.find('ns:v', NS)
+                val = v_el.text if v_el is not None else ""
+                if t == 's' and val:
+                    try:
+                        val = shared_strings[int(val)]
+                    except (IndexError, ValueError):
+                        pass
             cells[col] = val or ""
         if cells:
             rows[r_num] = cells
@@ -271,17 +386,20 @@ def parse_prefactura_summary(file_path: str) -> list[dict]:
     }
 
     with zipfile.ZipFile(file_path) as xlsx:
+        validate_xlsx_zip_safety(xlsx)
         ss = get_shared_strings(xlsx)
         sheets = get_sheet_names(xlsx)
         
         # Buscar la primera hoja que no sea 'DETALLE'
         summary_sheet_idx = 1
+        summary_target = sheets[0].get("target") if sheets else None
         for i, s in enumerate(sheets, 1):
             if 'DETALLE' not in s['name'].upper():
                 summary_sheet_idx = i
+                summary_target = s.get("target")
                 break
         
-        rows = get_sheet_rows(xlsx, summary_sheet_idx, ss)
+        rows = get_sheet_rows(xlsx, summary_sheet_idx, ss, sheet_target=summary_target)
         current_mapping = {}
 
         for r_num in sorted(rows.keys()):
@@ -397,23 +515,26 @@ def parse_backup_jd(file_path: str) -> list[dict]:
     }
 
     with zipfile.ZipFile(file_path) as xlsx:
+        validate_xlsx_zip_safety(xlsx)
         ss = get_shared_strings(xlsx)
         sheets = get_sheet_names(xlsx)
         
         # Buscamos la hoja de datos (suele llamarse 'Sheet1' o ser la segunda hoja)
         # Priorizar 'SHEET1' sobre 'HOJA1' ya que 'Sheet1' contiene los datos reales
         sheet_idx = 1
+        sheet_target = sheets[0].get("target") if sheets else None
         for name_to_find in ('SHEET1', 'HOJA1'):
             found = False
             for i, s in enumerate(sheets, 1):
                 if name_to_find in s['name'].upper():
                     sheet_idx = i
+                    sheet_target = s.get("target")
                     found = True
                     break
             if found:
                 break
         
-        rows = get_sheet_rows(xlsx, sheet_idx, ss)
+        rows = get_sheet_rows(xlsx, sheet_idx, ss, sheet_target=sheet_target)
         if not rows:
             return records
             
@@ -509,20 +630,23 @@ def parse_prefactura_detail(file_path: str) -> list[dict]:
     }
 
     with zipfile.ZipFile(file_path) as xlsx:
+        validate_xlsx_zip_safety(xlsx)
         ss = get_shared_strings(xlsx)
         sheets = get_sheet_names(xlsx)
         
         # Buscar la hoja 'DETALLE'
         detail_sheet_idx = None
+        detail_target = None
         for i, s in enumerate(sheets, 1):
             if 'DETALLE' in s['name'].upper():
                 detail_sheet_idx = i
+                detail_target = s.get("target")
                 break
         
         if detail_sheet_idx is None:
             return details
             
-        rows = get_sheet_rows(xlsx, detail_sheet_idx, ss)
+        rows = get_sheet_rows(xlsx, detail_sheet_idx, ss, sheet_target=detail_target)
         if not rows:
             return details
 

@@ -32,6 +32,18 @@ class Settings(BaseSettings):
     # --- Conciliation Engine ---
     DECIMAL_TOLERANCE_COP: float = 1.00  # Umbral máximo para tolerancia de redondeo por decimales ($1.00 COP)
 
+    # --- File Upload & XLSX Safety ---
+    MAX_UPLOAD_SIZE_MB: int = 50
+    MAX_XLSX_UNCOMPRESSED_MB: int = 250
+
+    @property
+    def max_upload_size_bytes(self) -> int:
+        return int(self.MAX_UPLOAD_SIZE_MB) * 1024 * 1024
+
+    @property
+    def max_xlsx_uncompressed_bytes(self) -> int:
+        return int(self.MAX_XLSX_UNCOMPRESSED_MB) * 1024 * 1024
+
     # --- CORS ---
     ALLOWED_ORIGINS: list[str] = ["http://localhost:3000"]
 

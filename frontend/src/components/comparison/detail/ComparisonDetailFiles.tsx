@@ -8,12 +8,12 @@ import {
   Download, 
   Loader2 
 } from "lucide-react";
-import { Comparison, ComparisonStatus } from "@/types/comparison";
+import { Comparison, ComparisonStatus, PROVIDER_LABELS } from "@/types/comparison";
 import { ComparisonService } from "@/lib/services/comparison.service";
 import { notify } from "@/lib/services/notify";
 import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
-import { formatSize } from "@/lib/formatters";
+import { formatMonthYear, formatSize } from "@/lib/formatters";
 
 interface ComparisonDetailFilesProps {
   comparison: Comparison;
@@ -31,21 +31,25 @@ export function ComparisonDetailFiles({
     comparison.uploaded_files?.map((f) => [f.file_type, f]) || []
   );
 
+  const providerLabel = PROVIDER_LABELS[comparison.provider] || comparison.provider;
+  const prevMonthLabel = formatMonthYear(comparison.month_previous);
+  const currMonthLabel = formatMonthYear(comparison.month_current);
+
   const fileConfigs = [
     {
       type: "PREFACTURA_PREV",
-      title: "Prefactura Mes Anterior",
-      placeholder: `Prefactura_${comparison.provider}_${comparison.month_previous.substring(0, 7)}.xlsx`,
+      title: `Prefactura Mes Anterior (${prevMonthLabel})`,
+      placeholder: `Prefactura ${providerLabel} — corte ${prevMonthLabel} (.xlsx)`,
     },
     {
       type: "PREFACTURA_CURR",
-      title: "Prefactura Mes Actual",
-      placeholder: `Prefactura_${comparison.provider}_${comparison.month_current.substring(0, 7)}.xlsx`,
+      title: `Prefactura Mes Actual (${currMonthLabel})`,
+      placeholder: `Prefactura ${providerLabel} — corte ${currMonthLabel} (.xlsx)`,
     },
     {
       type: "BACKUP_JD",
-      title: "Backup JD Novedades",
-      placeholder: "BackUp_JD.xlsx",
+      title: `Backup JD Novedades (${currMonthLabel})`,
+      placeholder: `BackUp JD cierre ${currMonthLabel} (.xlsx)`,
     },
   ];
 
@@ -67,10 +71,17 @@ export function ComparisonDetailFiles({
       notify.success(`Archivo para "${fileType}" subido exitosamente.`);
       onUploadSuccess();
     } catch (err: any) {
-      const msg =
-        typeof err?.detail === "string"
-          ? err.detail
-          : "No fue posible modificar el archivo por restricciones del ciclo de vida.";
+      const detail = err?.detail ?? err?.data?.detail;
+      let msg = "No fue posible cargar el archivo solicitado.";
+      if (typeof detail === "string") {
+        msg = detail;
+      } else if (detail && typeof detail === "object" && typeof detail.message === "string") {
+        msg = detail.message;
+      } else if (err?.status === 413) {
+        msg = "El archivo supera el tamaño máximo permitido para carga.";
+      } else if (typeof err?.message === "string" && err.message.trim()) {
+        msg = err.message;
+      }
       notify.error(msg);
       if (err?.status === 409) {
         onUploadSuccess();
@@ -97,6 +108,15 @@ export function ComparisonDetailFiles({
         <span className="text-caption text-muted-foreground font-bold">
           {filesMap.size} de 3 cargados
         </span>
+      </div>
+
+      <div className="text-caption bg-muted/35 border border-border/50 rounded-md px-3 py-2 space-y-0.5">
+        <p className="font-semibold text-foreground">
+          Contexto esperado: <span className="text-primary">{providerLabel}</span>
+        </p>
+        <p className="text-muted-foreground">
+          Corte anterior: <span className="font-semibold text-foreground">{prevMonthLabel}</span> • Corte actual y BackUp JD: <span className="font-semibold text-foreground">{currMonthLabel}</span>
+        </p>
       </div>
 
       {comparison.status === ComparisonStatus.COMPLETADA && (

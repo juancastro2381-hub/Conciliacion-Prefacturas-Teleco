@@ -3,11 +3,13 @@ Inventory Endpoints — Carga masiva de inventario.
 """
 import logging
 import os
+import tempfile
 import uuid
-import shutil
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from src.application.use_cases.comparisons.bulk_import_inventory import BulkImportInventoryUseCase
+from src.domain.services.document_validation import DocumentValidationError, DocumentValidationService
+from src.infrastructure.config.settings import settings
 from src.presentation.api.dependencies import get_bulk_import_inventory_use_case
 from src.presentation.schemas.import_inventory_schema import BulkImportResultResponse
 
@@ -27,37 +29,68 @@ async def import_inventory(
     file: UploadFile = File(..., description="Archivo Excel de inventario (.xlsx)"),
     use_case: BulkImportInventoryUseCase = Depends(get_bulk_import_inventory_use_case),
 ) -> BulkImportResultResponse:
-    # Validar extensión del archivo
-    if not file.filename.endswith(".xlsx"):
+    safe_filename = os.path.basename(file.filename or "")
+    if not safe_filename.lower().endswith(".xlsx"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Formato de archivo no válido. Debe ser un libro de Excel (.xlsx)."
         )
 
-    # Crear directorio temporal si no existe
     temp_dir = "temp_uploads"
     os.makedirs(temp_dir, exist_ok=True)
-    temp_file_path = os.path.join(temp_dir, f"import_{uuid.uuid4().hex}_{file.filename}")
+    temp_fd, temp_file_path = tempfile.mkstemp(dir=temp_dir, prefix="import_", suffix=".xlsx")
 
     try:
-        # Guardar archivo UploadFile localmente
-        with open(temp_file_path, "wb") as f:
-            shutil.copyfileobj(file.file, f)
+        max_bytes = settings.max_upload_size_bytes
+        total_written = 0
+        with os.fdopen(temp_fd, "wb") as f:
+            while True:
+                chunk = file.file.read(64 * 1024)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail={
+                            "error_code": "FILE_TOO_LARGE",
+                            "message": f"El archivo excede el límite máximo permitido de {settings.MAX_UPLOAD_SIZE_MB} MB.",
+                            "max_bytes": max_bytes,
+                        },
+                    )
+                f.write(chunk)
+
+        DocumentValidationService.validate_xlsx_container(
+            file_path=temp_file_path,
+            max_upload_bytes=max_bytes,
+            max_uncompressed_bytes=settings.max_xlsx_uncompressed_bytes,
+        )
 
         # Ejecutar caso de uso con un tenant_id por defecto (multi-tenant preparado para el futuro)
         default_tenant_id = uuid.UUID("00000000-0000-0000-0000-000000000000")
         result = await use_case.execute(
             tenant_id=default_tenant_id,
-            file_name=file.filename,
+            file_name=safe_filename,
             file_path=temp_file_path
         )
         return BulkImportResultResponse.model_validate(result)
 
+    except HTTPException:
+        raise
+    except DocumentValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error_code": e.error_code,
+                "message": e.message,
+                "details": e.details,
+            },
+        )
     except Exception as e:
         logger.error(f"import_inventory | Error in bulk import: {e}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error interno durante la carga masiva: {str(e)}"
+            detail="Error interno durante la carga masiva de inventario."
         )
 
     finally:

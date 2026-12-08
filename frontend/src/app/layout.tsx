@@ -20,7 +20,7 @@ export const metadata: Metadata = {
     template: "%s | Prefacturas Teleco",
   },
   description:
-    "Sistema de comparación de prefacturas de telecomunicaciones — CLARO FIJO, CW, MOVISTAR FIJO, UFINET.",
+    "Sistema de comparación de prefacturas de telecomunicaciones — Claro Fijo, C&W, Movistar Fijo, Ufinet.",
   keywords: ["telecomunicaciones", "prefacturas", "comparación", "teleco"],
 };
 

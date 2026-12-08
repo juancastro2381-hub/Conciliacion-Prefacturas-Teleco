@@ -226,6 +226,10 @@ async def create_inventory_snapshot(
 from src.presentation.schemas.comparison_schema import UploadedFileResponse
 from src.presentation.api.dependencies import get_upload_comparison_file_use_case
 from src.application.use_cases.comparisons.upload_comparison_file import UploadComparisonFileUseCase
+from src.domain.services.document_validation import DocumentValidationError
+from src.infrastructure.config.settings import settings
+
+XLSX_CANONICAL_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @comparisons_router.post(
@@ -262,9 +266,31 @@ async def upload_comparison_file(
     staging_fd, staging_path = tempfile.mkstemp(prefix="teleco_stage_", suffix=".xlsx")
 
     try:
-        # Guardar carga en archivo temporal aislado mientras el caso de uso valida el bloqueo
+        # Guardar carga en archivo temporal aislado respetando límite máximo configurable
+        max_bytes = settings.max_upload_size_bytes
+        total_written = 0
         with os.fdopen(staging_fd, "wb") as tmp_f:
-            shutil.copyfileobj(file.file, tmp_f)
+            while True:
+                chunk = file.file.read(64 * 1024)
+                if not chunk:
+                    break
+                total_written += len(chunk)
+                if total_written > max_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail={
+                            "error_code": "FILE_TOO_LARGE",
+                            "message": f"El archivo excede el límite máximo permitido de {settings.MAX_UPLOAD_SIZE_MB} MB.",
+                            "max_bytes": max_bytes,
+                        },
+                    )
+                tmp_f.write(chunk)
+
+        if total_written == 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="El archivo cargado está vacío (0 bytes).",
+            )
 
         file_size = os.path.getsize(staging_path)
 
@@ -275,11 +301,24 @@ async def upload_comparison_file(
             file_path=file_path,
             file_size=file_size,
             staging_file_path=staging_path,
+            mime_type=XLSX_CANONICAL_MIME,
+            validate_document=True,
         )
         return UploadedFileResponse.model_validate(result)
 
+    except HTTPException:
+        raise
     except ComparisonLifecycleLockError as e:
         _raise_lifecycle_conflict(e)
+    except DocumentValidationError as e:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "error_code": e.error_code,
+                "message": e.message,
+                "details": e.details,
+            },
+        )
     except ValueError as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

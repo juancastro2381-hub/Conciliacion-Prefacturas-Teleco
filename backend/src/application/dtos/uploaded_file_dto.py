@@ -20,3 +20,4 @@ class UploadedFileDTO:
     file_size: Optional[int]
     storage_type: str
     uploaded_at: datetime
+    mime_type: Optional[str] = None

@@ -209,7 +209,7 @@ export interface CreateComparisonRequest {
 
 export const PROVIDER_LABELS: Record<Provider, string> = {
   [Provider.CLARO_FIJO]: "Claro Fijo",
-  [Provider.CW]: "CW",
+  [Provider.CW]: "C&W",
   [Provider.MOVISTAR_FIJO]: "Movistar Fijo",
   [Provider.UFINET]: "Ufinet",
 };

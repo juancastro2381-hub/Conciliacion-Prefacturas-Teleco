@@ -46,6 +46,13 @@ def _format_spanish_month(dt_val, fallback: str = "Desconocido") -> str:
     return fallback
 
 
+def _sanitize_excel_text(value):
+    """Neutraliza inyección de fórmulas Excel en celdas de texto no intencionales."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return value
+
+
 class ExportConciliationUseCase:
     """Caso de uso para generar el archivo Excel oficial basado en los resultados del motor."""
 
@@ -69,7 +76,14 @@ class ExportConciliationUseCase:
         if not comp.results:
             raise ValueError("La comparación no cuenta con resultados calculados para exportar.")
 
-        results = comp.results
+        raw_results = comp.results or {}
+        results = {
+            k: v
+            for k, v in raw_results.items()
+            if not str(k).startswith("_") and isinstance(v, dict)
+        }
+        if not results:
+            raise ValueError("La comparación no cuenta con resultados de servicios válidos para exportar.")
 
         # 2. Crear libro de Excel
         wb = Workbook()
@@ -106,7 +120,7 @@ class ExportConciliationUseCase:
         # 4. Título Principal
         ws.merge_cells("B2:R2")
         title_cell = ws["B2"]
-        title_cell.value = f"REPORTE OFICIAL DE CONCILIACIÓN — {comp.name}"
+        title_cell.value = _sanitize_excel_text(f"REPORTE OFICIAL DE CONCILIACIÓN — {comp.name}")
         title_cell.font = font_title
         title_cell.alignment = Alignment(horizontal="center")
 
@@ -129,7 +143,7 @@ class ExportConciliationUseCase:
         current_row = 5
 
         for infra, data in sorted(results.items()):
-            ws.cell(row=current_row, column=2, value=infra).font = font_bold
+            ws.cell(row=current_row, column=2, value=_sanitize_excel_text(infra)).font = font_bold
             ws.cell(row=current_row, column=2).border = thin_border
 
             c_cell = ws.cell(row=current_row, column=3, value=data.get("contraprestacion", 0))
@@ -223,7 +237,7 @@ class ExportConciliationUseCase:
                 # Escribir Marzo si existe
                 if i < len(marzo_items):
                     m_item = marzo_items[i]
-                    ws.cell(row=novedades_row, column=2, value=infra).font = font_regular
+                    ws.cell(row=novedades_row, column=2, value=_sanitize_excel_text(infra)).font = font_regular
                     ws.cell(row=novedades_row, column=2).border = thin_border
 
                     if m_item["type"] == "ACT":
@@ -254,7 +268,7 @@ class ExportConciliationUseCase:
                 # Escribir Abril si existe
                 if i < len(abril_items):
                     a_item = abril_items[i]
-                    ws.cell(row=novedades_row, column=11, value=infra).font = font_regular
+                    ws.cell(row=novedades_row, column=11, value=_sanitize_excel_text(infra)).font = font_regular
                     ws.cell(row=novedades_row, column=11).border = thin_border
 
                     if a_item["type"] == "ACT":

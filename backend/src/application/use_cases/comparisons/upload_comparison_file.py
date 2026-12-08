@@ -17,6 +17,11 @@ from src.infrastructure.database.models.comparison_log_model import ComparisonLo
 from src.domain.enums.log_event_type_enum import LogEventTypeEnum
 from src.domain.enums.log_severity_enum import LogSeverityEnum
 from src.domain.services.calculation_snapshot import compute_file_sha256
+from src.domain.services.document_validation import (
+    DocumentValidationError,
+    DocumentValidationService,
+)
+from src.infrastructure.config.settings import settings
 from src.domain.services.comparison_lifecycle_policy import (
     ComparisonLifecyclePolicy,
     comparison_execution_locks,
@@ -42,6 +47,8 @@ class UploadComparisonFileUseCase:
         file_path: str,
         file_size: int,
         staging_file_path: Optional[str] = None,
+        mime_type: str = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        validate_document: bool = False,
     ) -> UploadedFileDTO:
         logger.info(f"UploadComparisonFileUseCase | comparison_id={comparison_id} | type={file_type} | file={file_name}")
 
@@ -63,6 +70,53 @@ class UploadComparisonFileUseCase:
             except Exception:
                 await rollback_if_in_transaction(self.session)
                 raise
+
+            expected_provider = comp.provider
+            expected_month_prev = comp.month_previous
+            expected_month_curr = comp.month_current
+
+            source_for_check = staging_file_path or (file_path if file_path and os.path.exists(file_path) else None)
+            precomputed_checksum = compute_file_sha256(source_for_check) if source_for_check else None
+
+            if precomputed_checksum:
+                dup_res = await self.session.execute(
+                    select(UploadedFileModel).where(
+                        UploadedFileModel.comparison_id == comparison_id,
+                        UploadedFileModel.file_type != file_type,
+                        UploadedFileModel.checksum == precomputed_checksum,
+                    )
+                )
+                duplicate_file = dup_res.scalar_one_or_none()
+                if duplicate_file is not None:
+                    conflicting_type = duplicate_file.file_type
+                    conflicting_name = duplicate_file.file_name
+                    await rollback_if_in_transaction(self.session)
+                    raise DocumentValidationError(
+                        "DUPLICATE_FILE_CONTENT",
+                        f"El archivo '{file_name}' es idéntico (SHA-256) al ya cargado en '{conflicting_type}'. "
+                        "Cada espacio requiere un documento distinto.",
+                        details={
+                            "file_type": file_type,
+                            "conflicting_file_type": conflicting_type,
+                            "conflicting_file_name": conflicting_name,
+                            "checksum": precomputed_checksum,
+                        },
+                    )
+
+            if validate_document and source_for_check:
+                try:
+                    DocumentValidationService.validate_upload(
+                        file_path=source_for_check,
+                        file_type=file_type,
+                        expected_provider=expected_provider,
+                        month_previous=expected_month_prev,
+                        month_current=expected_month_curr,
+                        max_upload_bytes=settings.max_upload_size_bytes,
+                        max_uncompressed_bytes=settings.max_xlsx_uncompressed_bytes,
+                    )
+                except DocumentValidationError:
+                    await rollback_if_in_transaction(self.session)
+                    raise
 
             temp_dest_path: Optional[str] = None
             backup_path: Optional[str] = None
@@ -116,6 +170,7 @@ class UploadComparisonFileUseCase:
                     existing_file.original_file_name = file_name
                     existing_file.file_path = file_path
                     existing_file.file_size = file_size
+                    existing_file.mime_type = mime_type
                     existing_file.checksum = new_checksum
                     existing_file.storage_type = "LOCAL"
                     existing_file.uploaded_at = upload_timestamp
@@ -131,6 +186,7 @@ class UploadComparisonFileUseCase:
                         original_file_name=file_name,
                         file_path=file_path,
                         file_size=file_size,
+                        mime_type=mime_type,
                         checksum=new_checksum,
                         storage_type="LOCAL",
                         uploaded_at=upload_timestamp,
@@ -161,6 +217,7 @@ class UploadComparisonFileUseCase:
                     original_file_name=db_file.original_file_name,
                     file_path=db_file.file_path,
                     file_size=db_file.file_size,
+                    mime_type=db_file.mime_type,
                     storage_type=db_file.storage_type,
                     uploaded_at=db_file.uploaded_at or upload_timestamp,
                 )
@@ -215,6 +272,7 @@ class UploadComparisonFileUseCase:
                     original_file_name=db_file.original_file_name,
                     file_path=db_file.file_path,
                     file_size=db_file.file_size,
+                    mime_type=db_file.mime_type,
                     storage_type=db_file.storage_type,
                     uploaded_at=db_file.uploaded_at,
                 )
