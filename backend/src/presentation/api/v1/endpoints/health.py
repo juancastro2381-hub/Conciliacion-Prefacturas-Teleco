@@ -38,9 +38,9 @@ async def health_check(
         await session.execute(text("SELECT 1"))
         db_status = "connected"
         logger.debug("Health check | DB: OK")
-    except Exception as exc:
-        db_status = f"error: {str(exc)[:100]}"
-        logger.error(f"Health check | DB ERROR: {exc}")
+    except Exception:
+        db_status = "disconnected"
+        logger.exception("Health check | DB connectivity error")
 
     return HealthResponse(
         status="healthy" if db_status == "connected" else "degraded",

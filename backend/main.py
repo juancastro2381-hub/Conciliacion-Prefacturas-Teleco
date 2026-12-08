@@ -6,8 +6,10 @@ import logging
 import sys
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.datastructures import MutableHeaders
 
 from src.infrastructure.config.settings import settings
 from src.infrastructure.database.session import AsyncSessionLocal
@@ -35,6 +37,7 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Acciones de inicio y cierre de la aplicación."""
+    settings.validate_runtime_security()
     logger.info("=" * 60)
     logger.info(f"  {settings.APP_NAME} v{settings.APP_VERSION}")
     logger.info(f"  Entorno: {settings.ENVIRONMENT}")
@@ -72,22 +75,73 @@ Sistema de comparación de prefacturas de telecomunicaciones.
 `CLARO_FIJO` | `CW` | `MOVISTAR_FIJO` | `UFINET`
     """,
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/openapi.json",
+    docs_url="/docs" if settings.is_dev_or_test else None,
+    redoc_url="/redoc" if settings.is_dev_or_test else None,
+    openapi_url="/openapi.json" if settings.is_dev_or_test else None,
 )
+
+
+# ------------------------------------------------------------------ #
+#  Global Safe Error Handler                                           #
+# ------------------------------------------------------------------ #
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Evita exponer tracebacks o rutas internas en errores 500 no controlados."""
+    logger.exception(f"Unhandled exception during {request.method} {request.url.path}")
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "error_code": "INTERNAL_SERVER_ERROR",
+            "message": "Error interno del servidor.",
+        },
+    )
+
 
 # ------------------------------------------------------------------ #
 #  Middlewares                                                         #
 # ------------------------------------------------------------------ #
 
+
+class SecurityHeadersMiddleware:
+    """Inyecta cabeceras HTTP defensivas estándar y Cache-Control en rutas API."""
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+
+        async def send_wrapper(message):
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers.setdefault("X-Content-Type-Options", "nosniff")
+                headers.setdefault("X-Frame-Options", "DENY")
+                headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+                headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+                headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+                if path.startswith("/api/"):
+                    headers.setdefault("Cache-Control", "no-store")
+            await send(message)
+
+        await self.asgi_app(scope, receive, send_wrapper)
+
+
+_allow_wildcard = any(o.strip() == "*" for o in settings.ALLOWED_ORIGINS)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
-    allow_credentials=True,
+    allow_credentials=not _allow_wildcard,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Content-Type", "Accept", "Authorization", "X-Request-ID"],
+    expose_headers=["Content-Disposition"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 # ------------------------------------------------------------------ #
 #  Routers                                                             #

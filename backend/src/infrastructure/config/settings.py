@@ -3,9 +3,10 @@ Settings — Configuración centralizada del backend.
 Carga variables de entorno via pydantic-settings.
 """
 import json
+import re
 from typing import Any
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -60,6 +61,42 @@ class Settings(BaseSettings):
             except json.JSONDecodeError:
                 return [v]
         return v
+
+
+    @property
+    def is_dev_or_test(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() in ("development", "dev", "test", "testing")
+
+    def validate_runtime_security(self) -> None:
+        """
+        Falla rápido fuera de entornos development/test si existen configuraciones
+        inseguras (DEBUG=True, CORS wildcard o credenciales DB por defecto).
+        """
+        if self.is_dev_or_test:
+            return
+
+        if self.DEBUG:
+            raise ValueError(
+                "Configuración insegura: DEBUG no puede estar activo en entornos no locales."
+            )
+
+        if not self.ALLOWED_ORIGINS or any(
+            not origin or origin.strip() == "*" for origin in self.ALLOWED_ORIGINS
+        ):
+            raise ValueError(
+                "Configuración insegura: ALLOWED_ORIGINS no puede incluir '*' ni estar vacío fuera de desarrollo."
+            )
+
+        db_url_lower = (self.DATABASE_URL or "").lower()
+        if re.search(r"://postgres:(?:postgres|admin|password|123456)?@", db_url_lower):
+            raise ValueError(
+                "Configuración insegura: DATABASE_URL utiliza credenciales débiles o por defecto fuera de desarrollo."
+            )
+
+    @model_validator(mode="after")
+    def _validate_security_on_load(self) -> "Settings":
+        self.validate_runtime_security()
+        return self
 
 
 # Instancia global — importar desde aquí en todo el proyecto

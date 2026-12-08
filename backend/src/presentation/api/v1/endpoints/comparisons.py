@@ -324,10 +324,11 @@ async def upload_comparison_file(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e)
         )
-    except Exception as e:
+    except Exception:
+        logger.exception("upload_comparison_file | Error inesperado al guardar archivo")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error al guardar el archivo: {str(e)}"
+            detail="Error interno al guardar el archivo.",
         )
     finally:
         if staging_path and os.path.exists(staging_path):
@@ -367,10 +368,11 @@ async def calculate_comparison(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
-    except Exception as e:
+    except Exception:
+        logger.exception(f"calculate_comparison | Falla crítica en comparación {comparison_id}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Falla crítica en el motor matemático de conciliación: {str(e)}"
+            detail="Error interno en el motor de conciliación.",
         )
 
 # ------------------------------------------------------------------ #
@@ -380,6 +382,15 @@ async def calculate_comparison(
 from fastapi.responses import StreamingResponse
 from src.presentation.api.dependencies import get_export_conciliation_use_case
 from src.application.use_cases.comparisons.export_conciliation import ExportConciliationUseCase
+
+
+def _sanitize_content_disposition_filename(raw_name: str, fallback: str = "archivo.xlsx") -> str:
+    """Sanea el nombre de archivo para evitar inyección de cabeceras Content-Disposition."""
+    base = os.path.basename((raw_name or "").replace("\\", "/"))
+    cleaned = "".join(
+        ch for ch in base if ch.isprintable() and ch not in ('"', "'", ";", "\r", "\n", "/", "\\")
+    ).strip()
+    return cleaned or fallback
 
 
 @comparisons_router.get(
@@ -393,9 +404,9 @@ async def export_comparison(
 ) -> StreamingResponse:
     try:
         file_stream, filename = await use_case.execute(comparison_id)
-        
+        safe_filename = _sanitize_content_disposition_filename(filename, "Resultado_Conciliacion.xlsx")
         headers = {
-            "Content-Disposition": f"attachment; filename={filename}"
+            "Content-Disposition": f'attachment; filename="{safe_filename}"'
         }
         return StreamingResponse(
             file_stream,
@@ -407,10 +418,11 @@ async def export_comparison(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(e)
         )
-    except Exception as e:
+    except Exception:
+        logger.exception(f"export_comparison | Error exportando comparación {comparison_id}")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Error durante la generación de la exportación: {str(e)}"
+            detail="Error interno al generar la exportación Excel.",
         )
 
 # ------------------------------------------------------------------ #
@@ -435,32 +447,42 @@ async def download_comparison_file(
             detail=f"Tipo de archivo '{file_type}' no válido."
         )
 
-    upload_dir = os.path.join("uploaded_files", str(comparison_id))
-    if not os.path.exists(upload_dir):
+    base_dir = os.path.abspath("uploaded_files")
+    upload_dir = os.path.abspath(os.path.join(base_dir, str(comparison_id)))
+    if os.path.commonpath([base_dir, upload_dir]) != base_dir or not os.path.isdir(upload_dir):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Directorio de archivos no encontrado para esta comparación."
         )
 
-    # Buscar el archivo en disco que comience por el tipo de archivo
+    # Buscar el archivo en disco que comience por el tipo de archivo dentro de upload_dir
     prefix = f"{file_type}_"
     target_file = None
     original_name = None
-    for f in os.listdir(upload_dir):
+    for f in sorted(os.listdir(upload_dir)):
         if f.startswith(prefix):
-            target_file = os.path.join(upload_dir, f)
-            original_name = f[len(prefix):]
-            break
+            candidate = os.path.abspath(os.path.join(upload_dir, f))
+            if os.path.commonpath([upload_dir, candidate]) != upload_dir or os.path.islink(candidate):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Ruta de archivo fuera del directorio permitido.",
+                )
+            if os.path.isfile(candidate):
+                target_file = candidate
+                original_name = f[len(prefix):]
+                break
 
-    if not target_file or not os.path.exists(target_file):
+    if not target_file:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Archivo de tipo '{file_type}' no encontrado."
         )
 
+    safe_name = _sanitize_content_disposition_filename(original_name or f"{file_type}.xlsx", f"{file_type}.xlsx")
     return FileResponse(
         path=target_file,
-        filename=original_name,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        filename=safe_name,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
     )
 
