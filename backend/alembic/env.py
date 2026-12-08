@@ -3,6 +3,7 @@ Alembic env.py — Configuración para migraciones asíncronas.
 Usa asyncpg + SQLAlchemy async engine con run_sync().
 """
 import asyncio
+import os
 import sys
 from logging.config import fileConfig
 from pathlib import Path
@@ -20,6 +21,7 @@ from src.infrastructure.database.base import Base
 from src.infrastructure.database.models import (  # noqa: F401
     ComparisonModel,
     ComparisonLogModel,
+    ComparisonRevalidationModel,
     InfrastructureModel,
     UploadedFileModel,
     AnnualTariffConfigModel,
@@ -33,8 +35,13 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Override de la URL desde settings (ignora el valor en alembic.ini)
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# Override de la URL: prioriza atributo programático/env (p.ej. tests desechables) sobre settings.DATABASE_URL
+target_url = (
+    config.attributes.get("sqlalchemy_url")
+    or os.environ.get("ALEMBIC_DATABASE_URL")
+    or settings.DATABASE_URL
+)
+config.set_main_option("sqlalchemy.url", target_url)
 
 # Metadata de todos los modelos registrados
 target_metadata = Base.metadata
