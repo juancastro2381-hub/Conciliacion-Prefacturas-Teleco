@@ -5,6 +5,7 @@ import { ArrowLeft, RefreshCw, Download, Play, Loader2, Lock } from "lucide-reac
 import { Comparison, ComparisonStatus } from "@/types/comparison";
 import { ROUTES } from "@/lib/constants/routes";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
+import { formatPeriodRange, getProviderLabel } from "@/lib/formatters";
 
 interface ComparisonDetailHeaderProps {
   comparison: Comparison;
@@ -55,9 +56,18 @@ export function ComparisonDetailHeader({
           <EnterpriseBadge status={comparison.status} />
         </div>
         
-        <p className="text-[10px] text-muted-foreground">
-          ID de auditoría: <span className="font-mono text-foreground font-semibold">{comparison.id}</span>
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-primary/10 text-primary font-bold">
+            {getProviderLabel(comparison.provider)}
+          </span>
+          <span className="font-semibold text-foreground">
+            {formatPeriodRange(comparison.month_previous, comparison.month_current)}
+          </span>
+          <span className="text-border">•</span>
+          <span className="text-[11px]">
+            ID de auditoría: <span className="font-mono text-foreground font-semibold">{comparison.id}</span>
+          </span>
+        </div>
       </div>
 
       <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">

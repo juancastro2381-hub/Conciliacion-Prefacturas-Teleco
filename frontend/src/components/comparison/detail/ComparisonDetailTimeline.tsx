@@ -55,8 +55,8 @@ export function ComparisonDetailTimeline({ comparison }: ComparisonDetailTimelin
     },
     {
       id: "validated",
-      title: "3. Validación",
-      subtitle: hasAllFiles ? "Consistente" : "Pendiente",
+      title: "3. Preparación",
+      subtitle: hasAllFiles ? "Archivos Listos" : "Pendiente",
       isDone: hasAllFiles,
       isActive: filesCount > 0 && filesCount < 3,
       isError: false,

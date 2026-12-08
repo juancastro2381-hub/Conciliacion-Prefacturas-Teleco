@@ -1,5 +1,5 @@
 import { ColumnDef } from "@tanstack/react-table";
-import { MoreHorizontal, Eye, Edit2, Copy, Trash2 } from "lucide-react";
+import { MoreHorizontal, Eye, Edit2, Copy, Trash2, Lock } from "lucide-react";
 import Link from "next/link";
 import { Comparison, Provider, ComparisonStatus } from "@/types/comparison";
 import { STATUS_STYLING } from "@/lib/constants/status";
@@ -28,7 +28,7 @@ export interface ActionsPermissions {
 }
 
 export const getComparisonColumns = (
-  onDelete: (id: string) => void,
+  onDelete: (item: Comparison) => void,
   permissions: ActionsPermissions = {
     canView: true,
     canEdit: false,
@@ -165,14 +165,25 @@ export const getComparisonColumns = (
             {permissions.canDelete && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  className="flex items-center gap-2 cursor-pointer text-body-sm font-bold"
-                  onClick={() => onDelete(item.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Eliminar</span>
-                </DropdownMenuItem>
+                {item.status === ComparisonStatus.COMPLETADA ||
+                item.status === ComparisonStatus.PROCESANDO ? (
+                  <DropdownMenuItem
+                    disabled
+                    className="flex items-center gap-2 text-body-sm text-muted-foreground"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Histórico inmutable</span>
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    variant="destructive"
+                    className="flex items-center gap-2 cursor-pointer text-body-sm font-bold"
+                    onClick={() => onDelete(item)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Eliminar</span>
+                  </DropdownMenuItem>
+                )}
               </>
             )}
           </DropdownMenuContent>

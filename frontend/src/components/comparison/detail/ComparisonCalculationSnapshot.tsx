@@ -45,7 +45,7 @@ export function ComparisonCalculationSnapshot({
   const ipcRate = snapshot?.annual_ipc_rate !== undefined ? `${(snapshot.annual_ipc_rate * 100).toFixed(2)}%` : "0.00%";
 
   const handleCopyFingerprint = () => {
-    if (!fingerprint || fingerprint.startsWith("N/A")) return;
+    if (!fingerprint || fingerprint.startsWith("N/A") || fingerprint.startsWith("UNKNOWN")) return;
     navigator.clipboard.writeText(fingerprint);
     setCopiedFingerprint(true);
     notify.success("Huella digital SHA-256 copiada al portapapeles.");
@@ -69,7 +69,7 @@ export function ComparisonCalculationSnapshot({
                 Snapshot de Cálculo & Trazabilidad Forense
               </h4>
               <span className="px-2 py-0.5 rounded-full text-caption font-semibold bg-primary/10 text-primary border border-primary/20">
-                Fase 5
+                {isLegacy ? "Registro Legado" : "Trazabilidad Inmutable"}
               </span>
               <span className="px-2 py-0.5 rounded-full text-caption font-semibold bg-muted text-muted-foreground border border-border/40">
                 Engine v{engineVersion}

@@ -3,6 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2, AlertTriangle, RefreshCw } from "lucide-react";
+import { Comparison } from "@/types/comparison";
+import { formatPeriodRange, getProviderLabel } from "@/lib/formatters";
 import { getComparisonColumns } from "./comparison-columns";
 import { ComparisonFilters } from "./ComparisonFilters";
 import { useComparisonTableState } from "@/lib/hooks/useComparisonTableState";
@@ -62,19 +64,30 @@ export function ComparisonTable() {
 
   // Soft delete mutation
   const deleteMutation = useDeleteComparison();
-  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Comparison | null>(null);
 
   // Soft delete confirm execution
   const confirmDelete = () => {
-    if (!deleteId) return;
+    if (!deleteTarget) return;
 
-    deleteMutation.mutate(deleteId, {
+    deleteMutation.mutate(deleteTarget.id, {
       onSuccess: () => {
         notify.comparison.deleted();
-        setDeleteId(null);
+        setDeleteTarget(null);
       },
-      onError: () => {
-        notify.comparison.deleteFailed();
+      onError: (err: any) => {
+        const detail = err?.detail ?? err?.data?.detail;
+        const msg =
+          typeof detail === "string"
+            ? detail
+            : typeof detail?.message === "string"
+            ? detail.message
+            : null;
+        if (msg) {
+          notify.error(msg);
+        } else {
+          notify.comparison.deleteFailed();
+        }
       },
     });
   };
@@ -110,7 +123,7 @@ export function ComparisonTable() {
     );
   }
 
-  const columns = getComparisonColumns((id) => setDeleteId(id));
+  const columns = getComparisonColumns((item) => setDeleteTarget(item));
 
   const customEmptyState = (
     <div className="flex flex-col items-center justify-center p-12 text-muted-foreground text-center select-none">
@@ -150,7 +163,7 @@ export function ComparisonTable() {
       />
 
       {/* 3. Soft Delete Confirmation Dialog */}
-      <Dialog open={deleteId !== null} onOpenChange={(open) => !open && setDeleteId(null)}>
+      <Dialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{MESSAGES.comparison.confirmDelete.title}</DialogTitle>
@@ -158,10 +171,18 @@ export function ComparisonTable() {
               {MESSAGES.comparison.confirmDelete.desc}
             </DialogDescription>
           </DialogHeader>
+          {deleteTarget && (
+            <div className="rounded-lg border border-border/60 bg-muted/30 p-3 text-body-sm space-y-1">
+              <p className="font-bold text-foreground">{deleteTarget.name}</p>
+              <p className="text-caption text-muted-foreground">
+                {getProviderLabel(deleteTarget.provider)} • {formatPeriodRange(deleteTarget.month_previous, deleteTarget.month_current)}
+              </p>
+            </div>
+          )}
           <DialogFooter className="mt-4 gap-2">
             <Button
               variant="outline"
-              onClick={() => setDeleteId(null)}
+              onClick={() => setDeleteTarget(null)}
               disabled={deleteMutation.isPending}
             >
               {MESSAGES.common.cancel}

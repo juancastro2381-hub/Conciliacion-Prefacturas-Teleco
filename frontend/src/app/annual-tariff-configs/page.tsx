@@ -14,11 +14,22 @@ import {
 } from "lucide-react";
 
 import { apiGet, apiPost, apiDelete } from "@/lib/api/client";
+import { PROVIDERS } from "@/lib/constants/providers";
+import { getProviderLabel as resolveProviderLabel } from "@/lib/formatters";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { EnterprisePageHeader } from "@/components/ui/enterprise/EnterprisePageHeader";
 import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
 import { EnterpriseAlert } from "@/components/ui/enterprise/EnterpriseAlert";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 // Tipado de la configuración tarifaria anual
 interface AnnualTariffConfig {
@@ -31,13 +42,6 @@ interface AnnualTariffConfig {
   created_at: string;
   updated_at: string;
 }
-
-const PROVIDERS = [
-  { value: "CLARO_FIJO", label: "Claro Fijo" },
-  { value: "CW", label: "C&W / Lazus" },
-  { value: "MOVISTAR_FIJO", label: "Movistar Fijo" },
-  { value: "UFINET", label: "Ufinet" }
-];
 
 export default function AnnualTariffConfigsPage() {
   const [configs, setConfigs] = useState<AnnualTariffConfig[]>([]);
@@ -57,8 +61,10 @@ export default function AnnualTariffConfigsPage() {
   const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().split("T")[0]);
   const [description, setDescription] = useState("");
 
-  // Estado para expandir/colapsar años
+  // Estado para expandir/colapsar años y confirmación de eliminación
   const [expandedYears, setExpandedYears] = useState<Record<number, boolean>>({});
+  const [deleteTarget, setDeleteTarget] = useState<AnnualTariffConfig | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const loadConfigs = async () => {
     try {
@@ -177,24 +183,29 @@ export default function AnnualTariffConfigsPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
-    if (!confirm("¿Está seguro de que desea eliminar esta configuración de vigencia anual?")) {
-      return;
-    }
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
     try {
-      setLoading(true);
-      await apiDelete(`/api/v1/annual-tariff-configs/${id}`);
+      setDeleting(true);
+      await apiDelete(`/api/v1/annual-tariff-configs/${deleteTarget.id}`);
+      setDeleteTarget(null);
       loadConfigs();
     } catch (err: any) {
       console.error(err);
-      setError("No se pudo eliminar el registro. Intente nuevamente.");
-      setLoading(false);
+      const detail = err?.detail ?? err?.data?.detail;
+      setError(
+        typeof detail === "string"
+          ? detail
+          : typeof detail?.message === "string"
+          ? detail.message
+          : "No se pudo eliminar el registro. Intente nuevamente."
+      );
+    } finally {
+      setDeleting(false);
     }
   };
 
-  const getProviderLabel = (value: string) => {
-    return PROVIDERS.find(p => p.value === value)?.label || value;
-  };
+  const getProviderLabel = (value: string) => resolveProviderLabel(value);
 
   return (
     <MainLayout>
@@ -337,7 +348,7 @@ export default function AnnualTariffConfigsPage() {
                                   <button
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleDelete(config.id);
+                                      setDeleteTarget(config);
                                     }}
                                     title="Eliminar Ajuste"
                                     className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition-colors border border-transparent hover:border-destructive/20"
@@ -474,6 +485,47 @@ export default function AnnualTariffConfigsPage() {
             </div>
           </div>
         )}
+        {/* Modal de Confirmación de Eliminación */}
+        <Dialog open={deleteTarget !== null} onOpenChange={(open) => !deleting && !open && setDeleteTarget(null)}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>¿Eliminar configuración de vigencia anual?</DialogTitle>
+              <DialogDescription>
+                Esta acción afectará únicamente comparaciones futuras con cruce anual (Diciembre → Enero); los registros históricos cerrados permanecen inmutables.
+              </DialogDescription>
+            </DialogHeader>
+            {deleteTarget && (
+              <div className="rounded-lg border border-border/60 bg-muted/30 p-3 text-body-sm space-y-1">
+                <p className="font-bold text-foreground">
+                  {getProviderLabel(deleteTarget.provider)} — Vigencia {deleteTarget.year}
+                </p>
+                <p className="text-caption text-muted-foreground font-mono">
+                  Tasa configurada: {(deleteTarget.annual_adjustment_rate * 100).toFixed(2)}%
+                </p>
+              </div>
+            )}
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={handleConfirmDelete}
+                disabled={deleting}
+                className="gap-1.5"
+              >
+                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                Eliminar Vigencia
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     </MainLayout>
   );
