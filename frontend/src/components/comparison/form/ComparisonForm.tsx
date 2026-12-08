@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
@@ -30,6 +30,7 @@ export function ComparisonForm() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
 
   const {
     register,
@@ -38,6 +39,7 @@ export function ComparisonForm() {
     watch,
     setValue,
     trigger,
+    clearErrors,
     formState: { errors },
   } = useForm<ComparisonFormValues>({
     resolver: zodResolver(comparisonSchema),
@@ -59,11 +61,29 @@ export function ComparisonForm() {
   useEffect(() => {
     const derived = derivePreviousMonthIso(monthCurrValue);
     if (derived && derived !== monthPrevValue) {
-      setValue("month_previous", derived, { shouldValidate: true });
+      setValue("month_previous", derived, { shouldValidate: false });
+      void trigger(["month_previous", "month_current"]);
     } else if (!monthCurrValue && monthPrevValue) {
       setValue("month_previous", "", { shouldValidate: false });
     }
-  }, [monthCurrValue, monthPrevValue, setValue]);
+  }, [monthCurrValue, monthPrevValue, setValue, trigger]);
+
+  const handleCurrentMonthChange = (nextMonthCurrent: string) => {
+    const derivedPrevious = derivePreviousMonthIso(nextMonthCurrent) ?? "";
+    setValue("month_previous", derivedPrevious, {
+      shouldValidate: false,
+      shouldDirty: true,
+    });
+    setValue("month_current", nextMonthCurrent, {
+      shouldValidate: false,
+      shouldDirty: true,
+      shouldTouch: true,
+    });
+    if (derivedPrevious && nextMonthCurrent) {
+      clearErrors(["month_previous", "month_current"]);
+    }
+    void trigger(["month_previous", "month_current"]);
+  };
 
   const isCrossover = isAnnualCrossoverPeriod(monthPrevValue, monthCurrValue);
   const nameYearWarning = detectNameYearMismatch(
@@ -83,7 +103,10 @@ export function ComparisonForm() {
     setValue("name", suggestedName, { shouldValidate: true, shouldDirty: true });
   };
 
-  const handleNextStep = async () => {
+  const handleNextStep = async (event?: React.MouseEvent<HTMLButtonElement>) => {
+    event?.preventDefault();
+    event?.stopPropagation();
+
     let fieldsToValidate: ("name" | "provider" | "month_previous" | "month_current")[] = [];
     if (step === 1) {
       fieldsToValidate = ["name", "provider"];
@@ -93,17 +116,21 @@ export function ComparisonForm() {
 
     const isValid = await trigger(fieldsToValidate);
     if (isValid) {
-      setStep((prev) => prev + 1);
+      setStep((prev) => Math.min(prev + 1, 3));
     } else {
       notify.error("Por favor, complete los campos obligatorios correctamente.");
     }
   };
 
   const handlePrevStep = () => {
-    setStep((prev) => prev - 1);
+    setStep((prev) => Math.max(prev - 1, 1));
   };
 
   const onSubmit = async (values: ComparisonFormValues) => {
+    if (step !== 3 || isSubmittingRef.current) {
+      return;
+    }
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     try {
       const response = await ComparisonService.createComparison({
@@ -118,8 +145,17 @@ export function ComparisonForm() {
       console.error(err);
       notify.error(err.detail || "Falla al crear el registro de comparación.");
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
+  };
+
+  const handleFormSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    if (step !== 3) {
+      event.preventDefault();
+      return;
+    }
+    void handleSubmit(onSubmit)(event);
   };
 
   const isFormDisabled = isSubmitting;
@@ -155,7 +191,7 @@ export function ComparisonForm() {
         </div>
 
         <EnterpriseCard>
-          <form onSubmit={handleSubmit(onSubmit)} className="space-y-6 text-body">
+          <form onSubmit={handleFormSubmit} className="space-y-6 text-body">
             {/* Paso 1 */}
             {step === 1 && (
               <div className="space-y-5 animate-in fade-in duration-200">
@@ -208,6 +244,7 @@ export function ComparisonForm() {
                     required
                     disabled={isFormDisabled}
                     error={errors.month_current?.message}
+                    onValueChange={handleCurrentMonthChange}
                     helperText="Solo períodos mensuales válidos hasta el mes en curso."
                   />
 
@@ -337,15 +374,18 @@ export function ComparisonForm() {
 
               {step < 3 ? (
                 <button
+                  key="wizard-next-button"
                   type="button"
                   onClick={handleNextStep}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold rounded-lg text-body-sm transition-all hover:scale-[1.01] active:scale-[0.99]"
+                  disabled={isFormDisabled}
+                  className="flex items-center gap-1.5 px-4 py-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold rounded-lg text-body-sm transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
                 >
                   Siguiente
                   <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               ) : (
                 <button
+                  key="wizard-submit-button"
                   type="submit"
                   disabled={isFormDisabled}
                   className="flex items-center gap-1.5 px-5 py-2 bg-primary hover:bg-primary/95 text-primary-foreground font-bold rounded-lg text-body-sm transition-all hover:scale-[1.01] active:scale-[0.99] disabled:opacity-50"
