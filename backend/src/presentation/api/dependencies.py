@@ -123,6 +123,13 @@ async def get_list_telecom_lines_use_case(
 from src.application.use_cases.comparisons.upload_comparison_file import UploadComparisonFileUseCase
 from src.application.use_cases.comparisons.calculate_comparison import CalculateComparisonUseCase
 from src.application.use_cases.comparisons.export_conciliation import ExportConciliationUseCase
+from src.application.use_cases.comparisons.get_dashboard_summary import GetDashboardSummaryUseCase
+
+
+async def get_dashboard_summary_use_case(
+    session: AsyncSession = Depends(get_async_session),
+) -> GetDashboardSummaryUseCase:
+    return GetDashboardSummaryUseCase(session)
 
 
 async def get_upload_comparison_file_use_case(

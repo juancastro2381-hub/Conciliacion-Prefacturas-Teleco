@@ -22,8 +22,8 @@ export function useComparisonTable({
   statusFilter,
   searchFilter,
 }: UseComparisonTableProps) {
-  // Fetch up to 1000 items to support client-side filtering and sorting
-  const { data, isLoading, isError, refetch } = useComparisons(1, 1000);
+  // Fetch lightweight comparison metadata (defer heavy results JSON blob) up to 500 records
+  const { data, isLoading, isError, refetch } = useComparisons(1, 500, false);
 
   const rawItems = data?.items ?? [];
 

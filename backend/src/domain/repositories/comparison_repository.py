@@ -28,7 +28,7 @@ class ComparisonRepository(BaseRepository[Comparison, UUID]):
 
     @abstractmethod
     async def list_active(
-        self, skip: int = 0, limit: int = 100
+        self, skip: int = 0, limit: int = 100, include_results: bool = True
     ) -> tuple[list[Comparison], int]:
         """
         Lista comparaciones activas con paginación.

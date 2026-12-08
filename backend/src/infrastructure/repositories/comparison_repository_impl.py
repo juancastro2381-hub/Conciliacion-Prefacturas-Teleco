@@ -10,6 +10,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from src.domain.entities.comparison import Comparison
 from src.domain.enums.comparison_status_enum import ComparisonStatusEnum
@@ -129,7 +130,7 @@ class ComparisonRepositoryImpl(ComparisonRepository):
         return [self._to_entity(m) for m in result.scalars().all()]
 
     async def list_active(
-        self, skip: int = 0, limit: int = 100
+        self, skip: int = 0, limit: int = 100, include_results: bool = True
     ) -> tuple[list[Comparison], int]:
         """Lista activos con conteo total para paginación."""
         base_filter = ComparisonModel.is_deleted.is_(False)
@@ -139,14 +140,21 @@ class ComparisonRepositoryImpl(ComparisonRepository):
         )
         total = count_result.scalar_one()
 
-        data_result = await self.session.execute(
+        stmt = (
             select(ComparisonModel)
             .where(base_filter)
             .order_by(ComparisonModel.created_at.desc())
             .offset(skip)
             .limit(limit)
         )
-        items = [self._to_entity(m) for m in data_result.scalars().all()]
+        if not include_results:
+            stmt = stmt.options(defer(ComparisonModel.results))
+
+        data_result = await self.session.execute(stmt)
+        items = [
+            self._to_entity(m, include_results=include_results)
+            for m in data_result.scalars().all()
+        ]
         return items, total
 
     async def update(self, entity: Comparison) -> Comparison:
@@ -230,7 +238,7 @@ class ComparisonRepositoryImpl(ComparisonRepository):
             execution_time_seconds=entity.execution_time_seconds,
         )
 
-    def _to_entity(self, model: ComparisonModel) -> Comparison:
+    def _to_entity(self, model: ComparisonModel, include_results: bool = True) -> Comparison:
         uploaded_files = []
         if "uploaded_files" in model.__dict__ and model.uploaded_files is not None:
             from src.domain.entities.uploaded_file import UploadedFile
@@ -266,7 +274,7 @@ class ComparisonRepositoryImpl(ComparisonRepository):
             execution_time_seconds=model.execution_time_seconds,
             created_at=model.created_at,
             updated_at=model.updated_at,
-            results=model.results,
+            results=model.results if (include_results and "results" in model.__dict__) else None,
             uploaded_files=uploaded_files,
         )
 

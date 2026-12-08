@@ -108,3 +108,62 @@ class PaginatedComparisonResponse(BaseModel):
     page: int
     size: int
     pages: int
+
+
+class DashboardComparisonItem(BaseModel):
+    """Elemento ligero de comparación para el Centro de Control."""
+
+    id: UUID
+    name: str
+    provider: ProviderEnum
+    month_previous: date
+    month_current: date
+    status: ComparisonStatusEnum
+    created_at: datetime
+    completed_at: Optional[datetime] = None
+
+
+class DashboardServiceItem(BaseModel):
+    """Resumen compacto por servicio sin blobs de trazabilidad ni arreglos de movimientos."""
+
+    infra: str
+    provider: ProviderEnum
+    comparison_id: UUID
+    comparison_name: str
+    status: str
+    delta_motor: float
+    delta_prefactura: float
+    diferencia: float
+    fecha: datetime
+    month_prev: date
+    month_curr: date
+    contraprestacion: float
+
+
+class DashboardKpis(BaseModel):
+    """Indicadores globales consolidados para el dashboard."""
+
+    pass_count: int
+    fail_count: int
+    unique_providers_count: int
+    unique_services_count: int
+    total_conciliated_value: float
+    total_pass_value: float
+    total_fail_value: float
+    valor_reclamable: float
+
+
+class DashboardSummaryResponse(BaseModel):
+    """Respuesta consolidada del Centro de Control en una sola petición."""
+
+    total_count: int
+    status_counts: dict[str, int]
+    last_execution_at: Optional[datetime] = None
+    recent_activities: list[DashboardComparisonItem]
+    last_ten_comparisons: list[DashboardComparisonItem]
+    last_completed: Optional[DashboardComparisonItem] = None
+    completed_comparisons: list[DashboardComparisonItem]
+    unique_providers: list[str]
+    unique_services: list[str]
+    kpis: DashboardKpis
+    service_items: list[DashboardServiceItem]

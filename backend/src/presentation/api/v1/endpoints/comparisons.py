@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from src.application.use_cases.comparisons.create_comparison import CreateComparisonUseCase
 from src.application.use_cases.comparisons.delete_comparison import DeleteComparisonUseCase
 from src.application.use_cases.comparisons.get_comparison import GetComparisonUseCase
+from src.application.use_cases.comparisons.get_dashboard_summary import GetDashboardSummaryUseCase
 from src.application.use_cases.comparisons.list_comparisons import ListComparisonsUseCase
 from src.application.dtos.comparison_dto import CreateComparisonDTO
 from src.domain.exceptions.revalidation_exceptions import ComparisonLifecycleLockError
@@ -29,12 +30,14 @@ from src.domain.services.period_governance import (
 from src.presentation.api.dependencies import (
     get_comparison_use_case,
     get_create_comparison_use_case,
+    get_dashboard_summary_use_case,
     get_delete_comparison_use_case,
     get_list_comparisons_use_case,
 )
 from src.presentation.schemas.comparison_schema import (
     ComparisonCreate,
     ComparisonResponse,
+    DashboardSummaryResponse,
     PaginatedComparisonResponse,
 )
 
@@ -69,10 +72,14 @@ def _raise_lifecycle_conflict(exc: ComparisonLifecycleLockError) -> NoReturn:
 )
 async def list_comparisons(
     page: int = Query(default=1, ge=1, description="Número de página"),
-    size: int = Query(default=20, ge=1, le=1000, description="Registros por página"),
+    size: int = Query(default=20, ge=1, le=500, description="Registros por página"),
+    include_results: bool = Query(
+        default=True,
+        description="Si es False, difiere el blob 'results' en consulta SQL para listados ligeros.",
+    ),
     use_case: ListComparisonsUseCase = Depends(get_list_comparisons_use_case),
 ) -> PaginatedComparisonResponse:
-    result = await use_case.execute(page=page, size=size)
+    result = await use_case.execute(page=page, size=size, include_results=include_results)
     return PaginatedComparisonResponse(
         items=[ComparisonResponse.model_validate(item.__dict__) for item in result.items],
         total=result.total,
@@ -80,6 +87,19 @@ async def list_comparisons(
         size=result.size,
         pages=result.pages,
     )
+
+
+@comparisons_router.get(
+    "/dashboard-summary",
+    response_model=DashboardSummaryResponse,
+    summary="Resumen agregado del Centro de Control",
+    description="Retorna KPIs globales y resumen por servicio en una única consulta sin N+1 ni blobs de trazabilidad.",
+)
+async def get_dashboard_summary(
+    use_case: GetDashboardSummaryUseCase = Depends(get_dashboard_summary_use_case),
+) -> DashboardSummaryResponse:
+    summary = await use_case.execute()
+    return DashboardSummaryResponse.model_validate(summary)
 
 
 # ------------------------------------------------------------------ #

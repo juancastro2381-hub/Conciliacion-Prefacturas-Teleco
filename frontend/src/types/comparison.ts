@@ -221,3 +221,54 @@ export const STATUS_LABELS: Record<ComparisonStatus, string> = {
   [ComparisonStatus.ERROR]: "Error",
   [ComparisonStatus.CANCELADA]: "Cancelada",
 };
+
+export interface DashboardComparisonItem {
+  id: string;
+  name: string;
+  provider: Provider;
+  month_previous: string;
+  month_current: string;
+  status: ComparisonStatus;
+  created_at: string;
+  completed_at: string | null;
+}
+
+export interface DashboardServiceItem {
+  infra: string;
+  provider: Provider;
+  comparison_id: string;
+  comparison_name: string;
+  status: "PASS" | "FAIL";
+  delta_motor: number;
+  delta_prefactura: number;
+  diferencia: number;
+  fecha: string;
+  month_prev: string;
+  month_curr: string;
+  contraprestacion: number;
+}
+
+export interface DashboardKpis {
+  pass_count: number;
+  fail_count: number;
+  unique_providers_count: number;
+  unique_services_count: number;
+  total_conciliated_value: number;
+  total_pass_value: number;
+  total_fail_value: number;
+  valor_reclamable: number;
+}
+
+export interface DashboardSummary {
+  total_count: number;
+  status_counts: Record<string, number>;
+  last_execution_at: string | null;
+  recent_activities: DashboardComparisonItem[];
+  last_ten_comparisons: DashboardComparisonItem[];
+  last_completed: DashboardComparisonItem | null;
+  completed_comparisons: DashboardComparisonItem[];
+  unique_providers: string[];
+  unique_services: string[];
+  kpis: DashboardKpis;
+  service_items: DashboardServiceItem[];
+}

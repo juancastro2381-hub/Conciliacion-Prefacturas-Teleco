@@ -17,14 +17,18 @@ class ListComparisonsUseCase:
     def __init__(self, repository: ComparisonRepository) -> None:
         self.repository = repository
 
-    async def execute(self, page: int = 1, size: int = 20) -> PaginatedComparisonsDTO:
+    async def execute(
+        self, page: int = 1, size: int = 20, include_results: bool = True
+    ) -> PaginatedComparisonsDTO:
         page = max(1, page)
-        size = min(max(1, size), 100)  # límite máximo de 100 por página
+        size = min(max(1, size), 500)  # límite máximo de 500 por página
         skip = (page - 1) * size
 
-        logger.info(f"ListComparisonsUseCase | page={page} size={size}")
+        logger.info(f"ListComparisonsUseCase | page={page} size={size} include_results={include_results}")
 
-        items, total = await self.repository.list_active(skip=skip, limit=size)
+        items, total = await self.repository.list_active(
+            skip=skip, limit=size, include_results=include_results
+        )
         pages = math.ceil(total / size) if total > 0 else 0
 
         dtos = [

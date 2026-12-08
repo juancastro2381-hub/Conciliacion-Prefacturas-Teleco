@@ -24,14 +24,14 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { apiGet } from "@/lib/api/client";
+import { ComparisonService } from "@/lib/services/comparison.service";
 import { MainLayout } from "@/components/layout/MainLayout";
 import { EnterprisePageHeader } from "@/components/ui/enterprise/EnterprisePageHeader";
 import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
 import { EnterpriseMetric } from "@/components/ui/enterprise/EnterpriseMetric";
 import { EnterpriseBadge } from "@/components/ui/enterprise/EnterpriseBadge";
 import { EnterpriseDrawer } from "@/components/ui/enterprise/EnterpriseDrawer";
-import { Comparison, ComparisonStatus } from "@/types/comparison";
+import { ComparisonStatus, DashboardSummary } from "@/types/comparison";
 import { formatCurrency, formatPeriodRange, getProviderLabel } from "@/lib/formatters";
 
 const MONTHS_LIST = [
@@ -51,7 +51,7 @@ const MONTHS_LIST = [
 
 export default function ControlCenterPage() {
   const router = useRouter();
-  const [comparisons, setComparisons] = useState<Comparison[]>([]);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Estado del Drawer Activo
@@ -67,32 +67,11 @@ export default function ControlCenterPage() {
     async function loadData() {
       try {
         setLoading(true);
-        // Consumir el listado solicitando size=100 para capturar todo el historial activo
-        const data = await apiGet<{ items: Comparison[]; total: number }>("/api/v1/comparisons?size=100");
-        const list = data.items || [];
-        
-        // Identificar cuáles están COMPLETADAS para pre-cargar sus results en paralelo
-        const completed = list.filter(c => c.status === ComparisonStatus.COMPLETADA);
-        
-        const detailedComparisons = await Promise.all(
-          completed.map(async (c) => {
-            try {
-              // Obtener el detalle completo que sí incluye el campo "results"
-              return await apiGet<Comparison>(`/api/v1/comparisons/${c.id}`);
-            } catch (err) {
-              console.error(`Error al precargar detalle de comparación ${c.id}:`, err);
-              return c;
-            }
-          })
-        );
-
-        // Mapear los resultados detallados a la lista original
-        const detailedMap = new Map(detailedComparisons.map(c => [c.id, c]));
-        const mergedList = list.map(c => detailedMap.get(c.id) || c);
-        
-        setComparisons(mergedList);
+        // Única petición agregada (elimina el patrón N+1 y evita descargar blobs _trace/_snapshot)
+        const data = await ComparisonService.getDashboardSummary();
+        setSummary(data);
       } catch (error) {
-        console.error("Error al cargar comparaciones en el dashboard:", error);
+        console.error("Error al cargar resumen consolidado en el dashboard:", error);
       } finally {
         setLoading(false);
       }
@@ -100,105 +79,48 @@ export default function ControlCenterPage() {
     loadData();
   }, []);
 
-  // Cálculos generales dinámicos basados en la información 100% real
-  const totalCount = comparisons.length;
-  const completedComparisons = useMemo(() => {
-    return comparisons.filter(c => c.status === ComparisonStatus.COMPLETADA);
-  }, [comparisons]);
+  const totalCount = summary?.total_count ?? 0;
+  const completedComparisons = summary?.completed_comparisons ?? [];
+  const totalInProcess = summary?.status_counts?.[ComparisonStatus.PROCESANDO] ?? 0;
+  const totalDraft = summary?.status_counts?.[ComparisonStatus.BORRADOR] ?? 0;
+  const totalError = summary?.status_counts?.[ComparisonStatus.ERROR] ?? 0;
 
-  const totalInProcess = comparisons.filter(c => c.status === ComparisonStatus.PROCESANDO).length;
-  const totalDraft = comparisons.filter(c => c.status === ComparisonStatus.BORRADOR).length;
-  const totalError = comparisons.filter(c => c.status === ComparisonStatus.ERROR).length;
-  
-  // Mapear todos los servicios individuales (PASS/FAIL) de todas las comparaciones
   const allServices = useMemo(() => {
-    const list: Array<{
-      infra: string;
-      provider: string;
-      comparisonName: string;
-      comparisonId: string;
-      status: "PASS" | "FAIL";
-      deltaMotor: number;
-      deltaPrefactura: number;
-      diferencia: number;
-      fecha: string;
-      monthPrev: string;
-      monthCurr: string;
-      contraprestacion: number;
-    }> = [];
+    return (summary?.service_items ?? []).map((item) => ({
+      infra: item.infra,
+      provider: item.provider,
+      comparisonName: item.comparison_name,
+      comparisonId: item.comparison_id,
+      status: item.status,
+      deltaMotor: item.delta_motor,
+      deltaPrefactura: item.delta_prefactura,
+      diferencia: item.diferencia,
+      fecha: item.fecha,
+      monthPrev: item.month_prev,
+      monthCurr: item.month_curr,
+      contraprestacion: item.contraprestacion,
+    }));
+  }, [summary]);
 
-    completedComparisons.forEach((c) => {
-      const results = c.results;
-      if (!results) return;
-      Object.keys(results).forEach((infra) => {
-        if (infra.startsWith("_")) return;
-        const res = results[infra];
-        const deltaMotor = res.resultado_final || 0;
-        const deltaPrefactura = res.diferencia || 0;
-        const diferenciaVal = deltaPrefactura - deltaMotor;
+  const passCount = summary?.kpis?.pass_count ?? 0;
+  const failCount = summary?.kpis?.fail_count ?? 0;
+  const totalConciliatedValue = summary?.kpis?.total_conciliated_value ?? 0;
+  const uniqueProviders = useMemo(() => new Set(summary?.unique_providers ?? []), [summary]);
+  const uniqueServices = useMemo(() => new Set(summary?.unique_services ?? []), [summary]);
 
-        list.push({
-          infra,
-          provider: c.provider,
-          comparisonName: c.name,
-          comparisonId: c.id,
-          status: res.status as "PASS" | "FAIL",
-          deltaMotor,
-          deltaPrefactura,
-          diferencia: diferenciaVal,
-          fecha: c.created_at,
-          monthPrev: c.month_previous,
-          monthCurr: c.month_current,
-          contraprestacion: res.contraprestacion || 0,
-        });
-      });
-    });
-    return list;
-  }, [completedComparisons]);
+  const recentActivities = summary?.recent_activities ?? [];
+  const lastTenComparisons = summary?.last_ten_comparisons ?? [];
+  const lastCompleted = summary?.last_completed ?? null;
 
-  // Contadores PASS y FAIL consolidados
-  const passCount = useMemo(() => allServices.filter(s => s.status === "PASS").length, [allServices]);
-  const failCount = useMemo(() => allServices.filter(s => s.status === "FAIL").length, [allServices]);
-
-  // Valor total conciliado (suma contraprestaciones)
-  const totalConciliatedValue = useMemo(() => {
-    return allServices.reduce((acc, s) => acc + s.contraprestacion, 0);
-  }, [allServices]);
-
-  const uniqueProviders = useMemo(() => new Set(completedComparisons.map(c => c.provider)), [completedComparisons]);
-  const uniqueServices = useMemo(() => new Set(allServices.map(s => s.infra)), [allServices]);
-
-  // Obtener las últimas 4 actividades del historial
-  const recentActivities = useMemo(() => {
-    return [...comparisons]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 4);
-  }, [comparisons]);
-
-  // Obtener las últimas 10 comparaciones
-  const lastTenComparisons = useMemo(() => {
-    return [...comparisons]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 10);
-  }, [comparisons]);
-
-  // Obtener la fecha de la última ejecución
   const lastExecutionDate = useMemo(() => {
-    if (comparisons.length === 0) return "N/A";
-    const sorted = [...comparisons].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    return new Date(sorted[0].created_at).toLocaleDateString("es-CO", {
+    if (!summary?.last_execution_at) return "N/A";
+    return new Date(summary.last_execution_at).toLocaleDateString("es-CO", {
       day: "2-digit",
       month: "short",
       hour: "2-digit",
       minute: "2-digit"
     });
-  }, [comparisons]);
-
-  // Obtener la última comparación completada para la tarjeta contextual lateral
-  const lastCompleted = useMemo(() => {
-    return [...completedComparisons]
-      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())[0];
-  }, [completedComparisons]);
+  }, [summary]);
 
   // ==========================================
   // FILTRADO REACTIVO KPI: PASS

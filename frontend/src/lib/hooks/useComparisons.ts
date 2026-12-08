@@ -14,10 +14,17 @@ import { CreateComparisonRequest } from "@/types/comparison";
 // Hooks
 // ============================================================
 
-export function useComparisons(page = 1, size = 20) {
+export function useComparisons(page = 1, size = 20, includeResults = true) {
   return useQuery({
-    queryKey: comparisonKeys.list({ page, size }),
-    queryFn: () => ComparisonService.getComparisons(page, size),
+    queryKey: comparisonKeys.list({ page, size, includeResults }),
+    queryFn: () => ComparisonService.getComparisons(page, size, includeResults),
+  });
+}
+
+export function useDashboardSummary() {
+  return useQuery({
+    queryKey: comparisonKeys.stats(),
+    queryFn: () => ComparisonService.getDashboardSummary(),
   });
 }
 
@@ -34,7 +41,7 @@ export function useCreateComparison() {
   return useMutation({
     mutationFn: (data: CreateComparisonRequest) => ComparisonService.createComparison(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: comparisonKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: comparisonKeys.all() });
     },
   });
 }
@@ -44,7 +51,7 @@ export function useDeleteComparison() {
   return useMutation({
     mutationFn: (id: string) => ComparisonService.deleteComparison(id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: comparisonKeys.lists() });
+      queryClient.invalidateQueries({ queryKey: comparisonKeys.all() });
     },
   });
 }

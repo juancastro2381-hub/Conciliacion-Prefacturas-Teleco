@@ -1,6 +1,11 @@
 import { apiDelete, apiGet, apiPost, apiPostMultipart } from "@/lib/api/client";
 import type { PaginatedResponse } from "@/types/api";
-import type { Comparison, CreateComparisonRequest, UploadedFile } from "@/types/comparison";
+import type {
+  Comparison,
+  CreateComparisonRequest,
+  DashboardSummary,
+  UploadedFile,
+} from "@/types/comparison";
 
 const BASE_URL = "/api/v1/comparisons";
 
@@ -12,10 +17,21 @@ export const ComparisonService = {
   /**
    * Obtiene la lista de comparaciones activas con paginación.
    */
-  async getComparisons(page = 1, size = 20): Promise<PaginatedResponse<Comparison>> {
+  async getComparisons(
+    page = 1,
+    size = 20,
+    includeResults = true
+  ): Promise<PaginatedResponse<Comparison>> {
     return apiGet<PaginatedResponse<Comparison>>(
-      `${BASE_URL}?page=${page}&size=${size}`
+      `${BASE_URL}?page=${page}&size=${size}&include_results=${includeResults}`
     );
+  },
+
+  /**
+   * Obtiene el resumen agregado del Centro de Control en una sola llamada.
+   */
+  async getDashboardSummary(): Promise<DashboardSummary> {
+    return apiGet<DashboardSummary>(`${BASE_URL}/dashboard-summary`);
   },
 
   /**
