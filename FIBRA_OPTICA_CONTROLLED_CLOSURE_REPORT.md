@@ -2,137 +2,125 @@
 
 **Project:** Facturación Teleco / Comparación Prefacturas Teleco  
 **Scope:** `CLARO_FIJO` — July–August 2026 — `FIBRA OPTICA` Only  
-**Authorized Target Comparison ID:** `d710088d-b694-45ca-997e-f04a257662bb` *(Prompt referenced `d710088b-b694-45ca-997e-f04a257662bb`; see Step 2 Precondition Halt #1)*  
-**Git Branch & HEAD SHA:** `main` @ `7cedd90becdbbd1c58e40f98a8e1bdd37e814511`  
-**Execution Date (UTC):** `2026-12-07T17:27Z`
+**Target Comparison UUID:** `d710088d-b694-45ca-997e-f04a257662bb`  
+**Git Branch & Local Commit SHA:** `main` @ `5f15686586bb73fa121de60dd61f4b0adb7e474a` *(local commit only; zero remote push)*  
+**Parent Commit SHA:** `7cedd90becdbbd1c58e40f98a8e1bdd37e814511`  
+**Revision #2 ID / Sequence:** `dce8d77c-c411-48b0-80b8-9e175b8e0240` (`revalidation_number = 2`)  
+**Execution Timestamp (UTC):** `2026-12-08T00:42:52.898017+00:00`
 
 ---
 
-## FINAL AUTHORITATIVE STATUS
+## FINAL ACCEPTANCE DECISION
 
 - **FRONTEND CORRECTION: PASS**
-- **HISTORICAL REVALIDATION: FAIL** *(Halted cleanly at mandatory preflight stop gate — ZERO database writes performed)*
+- **HISTORICAL REVALIDATION: PASS**
 - **REGRESSION TESTS: PASS**
-- **FIBRA OPTICA WORKSTREAM: NOT CLOSED** *(Step 1 Frontend Correction & Step 3 Verification completed and passing; Step 2 Controlled Historical Revalidation requires explicit Product Owner resolution of the 3 failed preflight preconditions below before execution)*
+- **FIBRA OPTICA WORKSTREAM: CLOSED**
 
 ---
 
-## 1. Exact Before vs. After Results
+## 1. Authoritative Traceability & Financial-State Summary
 
-### 1.1 Backend Mathematical & Classification State (Read-Only Verified on `HEAD = 7cedd90`)
-The systemic backend corrections from prior commit `74cae9d` (`novedades_classifier.py` mobile exclusion + `calculation_engine.py` Step 4 prior-billing guard & `PARTIAL_PERIOD` semantic) remain completely intact on `HEAD = 7cedd90` and were independently verified read-only against the physical input files of `d710088d-b694-45ca-997e-f04a257662bb`:
+| Required Closure Attribute | Verified Value |
+| :--- | :--- |
+| **1. Exact Target UUID** | `d710088d-b694-45ca-997e-f04a257662bb` (`Comparacion Claro fijo julio agosto 2026`, `CLARO_FIJO`, `2026-07-01 → 2026-08-01`, `is_deleted = False`, `status = COMPLETADA`) |
+| **2. Local Commit SHA (No Push)** | `5f15686586bb73fa121de60dd61f4b0adb7e474a` *(clean working tree certified at commit & prior to rev `#2` persistence)* |
+| **3. Revision `#2` ID & Number** | `dce8d77c-c411-48b0-80b8-9e175b8e0240` / `revalidation_number = 2` |
+| **4. Original Persisted Financial Status** | **`PASS`** *(actual persisted `comparisons.results`, timestamp `2026-09-27T02:35:15.244063+00:00`)* |
+| **5. Previous Revision `#1` Historical Status** | **`FAIL`** (`4af2e0f7-0508-46e3-959b-1be8b462c2af`, `2026-09-17T09:49:24.241741+00:00`, `AUTHORITATIVE_SHADOW_PIPELINE`, `engine_version = 1.0.0`, `54` evaluated / `38` `ACTIVACION` / `$4,852,142.62`) |
+| **6. New Recalculated Financial Status** | **`PASS`** (`has_financial_status_change = False`, `has_financial_difference = False` vs. persisted `PASS`; rev `#1` `FAIL` explicitly reconciled in `differences_versus_original.historical_revalidation_1_reference` and `revalidation_reason`) |
+| **7. Engine Version & Build SHA** | `engine_version = "1.2.0"` (`knowledge_registry_version = "1.1.0"`) / `engine_build_id = "5f15686586bb73fa121de60dd61f4b0adb7e474a"` |
+| **8. Configuration Fingerprint (SHA-256)** | `44a651a8d6911e6a86d3028b4c044fd2003e057ba547e03d9004fdbfd8de10ee` *(distinct from rev `#1` `4a642a54b0bc793bda859fb79d4f2fe3f31b83820cc9666a94cfb51d856ef9ff`)* |
+| **9. Input Files Digest (SHA-256)** | `a5d55cd92e9e7e98748b2a2ccd732e51d0e792d07f7bce94fb5fe271da108843` *(identical across rev `#1` and rev `#2` — same original July/August prefacturas + `Backup JD 20260831.xlsx`)* |
+| **10. Provenance / Root Cause** | `provenance = "CONTROLLED_CLOSURE_REVALIDATION_V1_2_0"` / `primary_root_cause = "HISTORICAL_TRACEABILITY_CLOSURE_FIBRA_OPTICA_V1_2_0"` |
 
-| Metric | Pre-Fix Historical State (`rev #1`, `2026-09-17`) | Verified Current Engine (`HEAD = 7cedd90`) | Variance / Status |
+---
+
+## 2. Calculation & Movement Classification Evidence (`FIBRA OPTICA`)
+
+### 2.1 Functional Acceptance Verification (Original Physical Input Files)
+Verified directly from `Claro Fijo - C&W Uso de Infraestructura julio 2026.xlsx`, `Claro Fijo - C&W Uso de Infraestructura agosto 2026.xlsx`, and `Backup JD 20260831.xlsx`:
+
+| Metric | Expected | Observed (`rev #2` & Engine) | Historical `rev #1` Baseline (`2026-09-17`) |
+| :--- | :---: | :---: | :---: |
+| **Relevant Fixed-Service Rows Evaluated** | `15` | **`15`** | `54` *(included `39` mobile rows)* |
+| **Mobile Rows Excluded (`CLARO MOVIL_FIBRA OPTICA`)** | `39` | **`39`** (`0` duplicate billing units) | `0` excluded |
+| **`ACTIVACION`** | `0` | **`0`** | `38` |
+| **`CANCELACION`** | `0` | **`0`** | `0` |
+| **`PARTIAL_PERIOD`** | `1` | **`1`** (`01FS37S01`, `28` days, `KB-R-002` / `KB-C-004`) | `0` |
+| **`NO_EVENT`** | `14` | **`14`** | `16` |
+| **Delta Motor** | `$233,036.01 COP` | **`$233,036.01 COP`** | `$4,852,142.62 COP` |
+| **Delta Real Prefactura** | `$233,036.01 COP` | **`$233,036.01 COP`** (`$3,745,221.60 - $3,512,185.59`) | `$233,036.01 COP` |
+| **Absolute Residual (`R-004` = `$1.00 COP`)** | `$0.00 COP` | **`$0.00 COP`** | `$4,619,106.61 COP` |
+| **Financial Status** | `PASS` | **`PASS`** | `FAIL` |
+
+### 2.2 All 9 Claro Fijo August 2026 Services Verification
+All `9` infrastructure categories in `d710088d-b694-45ca-997e-f04a257662bb` remain **`PASS`** with exact `$0.00 COP` delta variance against persisted `comparisons.results`:
+
+| Infrastructure Service | Delta Real (COP) | Delta Motor (COP) | Residual (COP) | Status |
+| :--- | :---: | :---: | :---: | :---: |
+| `42 UNIDADES DE RACK` | `$0.00` | `$0.00` | `$0.00` | **PASS** |
+| `FIBRA OPTICA` | **`$233,036.01`** | **`$233,036.01`** | **`$0.00`** | **PASS** |
+| `FIBRA OPTICA TV` | `$0.00` | `$0.00` | `$0.00` | **PASS** |
+| `SERVICIO DE DATOS` | `-$420,892.21` | `-$420,892.20` | `$0.01` | **PASS** |
+| `SERVICIO DE INTERWAN` | `$0.00` | `$0.00` | `$0.00` | **PASS** |
+| `SERVICIO DE PUERTO OPTICO` | `$0.00` | `$0.00` | `$0.00` | **PASS** |
+| `SERVICIO DE VIDEO` | `$0.00` | `$0.00` | `$0.00` | **PASS** |
+| `SERVICIO DE VOZ` | `-$4,458.55` | `-$4,458.55` | `$0.00` | **PASS** |
+| `SERVICIO MIXTO (VOZ - DATOS)` | `-$28,535.08` | `-$28,535.08` | `$0.00` | **PASS** |
+
+### 2.3 Frontend Canonical Movement Display (`ComparisonServiceCard.tsx` + `movementClassification.ts`)
+Committed in `5f15686586bb73fa121de60dd61f4b0adb7e474a`:
+- `frontend/src/lib/mappers/movementClassification.ts` maps strictly the 4 canonical backend strings (`ACTIVACION`, `CANCELACION`, `PARTIAL_PERIOD` → `"Continuación de período parcial"`, `NO_EVENT` → `"Sin novedad"`), without frontend inference or provider/date/service/marquilla special cases.
+- `frontend/src/components/comparison/detail/ComparisonServiceCard.tsx` renders matching operational evidence counts (`0 Act. / 0 Canc. / 1 Cont. parcial`, `Evaluados en JD: 15`, `Sin novedad: 14`) and canonical row labels/totals.
+
+---
+
+## 3. Authorized Local Git Commit Verification (No Push)
+
+- **Branch:** `main`
+- **Commit SHA:** `5f15686586bb73fa121de60dd61f4b0adb7e474a`
+- **Committed Files (Exact 4 Authorized Files Only):**
+  1. `M  frontend/src/components/comparison/detail/ComparisonServiceCard.tsx`
+  2. `A  frontend/src/lib/mappers/movementClassification.ts`
+  3. `A  PHASE_COMPREHENSIVE_SYSTEM_AUDIT_AND_IMPROVEMENT_ROADMAP.md`
+  4. `A  FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md`
+- **Post-Commit Gate:** `git status --short` returned strictly empty (`""`), and `verify_clean_working_tree_and_get_build_id()` certified `5f15686586bb73fa121de60dd61f4b0adb7e474a` before executing Step 2 persistence.
+- **Protected Backend Diff Check:** `git diff 7cedd90..HEAD -- backend/` returned **empty** — zero backend source/test modifications.
+- **Remote Push:** **None** (`git push` prohibited and not executed).
+
+---
+
+## 4. Database Before/After Immutability Verification (`localhost:5433/teleco_db`)
+
+| Verified Table / Record | Before Rev `#2` | After Rev `#2` (`dce8d77c`) | Verification Outcome |
 | :--- | :---: | :---: | :--- |
-| **Total BackUp JD Evaluated** | `54` | **`15`** | `-39` mobile rows (`CLARO MOVIL_FIBRA OPTICA`, `0/39` in Claro Fijo prefacturas) excluded |
-| **Total Contributing Movements** | `38` | **`1`** | `-37` synthetic prior-period mobile/unbilled activations eliminated |
-| **`ACTIVACION` Count** | `38` | **`0`** | Zero false activations |
-| **`CANCELACION` Count** | `0` | **`0`** | Zero false cancellations |
-| **`PARTIAL_PERIOD` Count** | `0` | **`1`** (`01FS37S01`, `28` commercial days) | Canonical `PARTIAL_PERIOD` (`KB-R-002` / `KB-C-004`) |
-| **`NO_EVENT` Count** | `16` | **`14`** (`F01..F14`, `30d` full month) | Consistent across both July (`$249,681.44`) & August (`$249,681.44`) |
-| **Delta Real Prefactura** | `$233,036.01 COP` | **`$233,036.01 COP`** | `$3,745,221.60 - $3,512,185.59` |
-| **Delta Motor Calculado** | `$4,852,142.62 COP` | **`$233,036.01 COP`** | `-$4,619,106.61 COP` overstatement eliminated |
-| **Final Residual (`abs`)** | `$4,619,106.61 COP` | **`$0.00 COP`** | Within frozen `$1.00 COP` `R-004` tolerance |
-| **Financial Status** | `FAIL` | **`PASS`** | Confirmed across all `9` Claro Fijo Aug 2026 services |
+| `comparisons` Row Count | `53` | **`53`** | **Unchanged (`0` INSERT/UPDATE/DELETE)** |
+| `comparisons` Global SHA-256 | `16549516183557f7ac39fc8176006fae3a0d25f986753bc6af1e27494ae9965b` | **`16549516183557f7ac39fc8176006fae3a0d25f986753bc6af1e27494ae9965b`** | **Exact Byte-for-Byte Match** |
+| Target `d710088d` Row SHA-256 | `a250226f4253729dba10b7222813f3ef1a7c2c970c4fa661c408b8c378d8b35c` | **`a250226f4253729dba10b7222813f3ef1a7c2c970c4fa661c408b8c378d8b35c`** | **Exact Byte-for-Byte Match (`results` & `status` untouched)** |
+| Existing `rev #1` (`4af2e0f7`) SHA-256 | `63a0181f4a0264cd64bf178b33be7ddcc0afbcdd8560d348a5881645ba2e8f35` | **`63a0181f4a0264cd64bf178b33be7ddcc0afbcdd8560d348a5881645ba2e8f35`** | **Exact Byte-for-Byte Match (`rev #1` untouched)** |
+| Prior `49` `comparison_revalidations` SHA-256 | `b17e5d75d012e9a46e72ce0ef2ab5b387a72186812998355c7a27403f7670af9` | **`b17e5d75d012e9a46e72ce0ef2ab5b387a72186812998355c7a27403f7670af9`** | **Exact Byte-for-Byte Match (all `49` prior rows untouched)** |
+| `comparison_revalidations` Total Rows | `49` | **`50`** | **`+1` append-only row (`dce8d77c-c411-48b0-80b8-9e175b8e0240`)** |
+| New `comparison_revalidations` (`50`-row) Global SHA-256 | — | `427fa1b5f66b62ef344618f0614a297e975bc4cc18b8332ddbdb810bf3bd08c9` | Verified read-only post-commit |
 
-### 1.2 Step 1 — Frontend UI Classification Correction (`ComparisonServiceCard.tsx`)
+*Audit Log Created:* `COMPARISON_EXECUTED` entry in `comparison_logs` recording append-only `rev #2` `dce8d77c-c411-48b0-80b8-9e175b8e0240`.
 
-| UI Location in `ComparisonServiceCard.tsx` | Before Step 1 | After Step 1 |
+---
+
+## 5. Regression & Security Validation Results
+
+| Verification Check | Observed Result | Scope Verified |
 | :--- | :--- | :--- |
-| **Mes Anterior Table Row (`01FS37S01`)** | Hardcoded literal **`"Activación"`** in green emerald text (`L420-422`) | Reads canonical backend `tipo_novedad` (`"PARTIAL_PERIOD"` direct or matched in `movements_evidence.records`) and renders **`"Continuación de período parcial"`** in amber (`text-amber-600 dark:text-amber-400`) |
-| **Mes Actual Table Rows** | Hardcoded literal `"Activación"` / `"Cancelación"` (`L507-509`, `L528-530`) | Mapped strictly via pure `resolveRowMovementType` + `MOVEMENT_PRESENTATION` (`ACTIVACION`, `CANCELACION`, `PARTIAL_PERIOD`, `NO_EVENT`) |
-| **Operational Evidence Bar (`L360-368`)** | Showed only `{actsMar.length + actsAbr.length} Act. / {cancsMar.length + cancsAbr.length} Canc.` (showed `1 Act. / 0 Canc.` for `01FS37S01`) | Consumes backend `movements_evidence` canonical counters directly: **`0 Act. / 0 Canc. / 1 Cont. parcial`** plus pill **`Evaluados en JD: 15`** and **`Sin novedad: 14`** |
-| **Table Total Row (`L457`, `L544`)** | Hardcoded `{acts.length} Act. / {cancs.length} Canc.` | Renders dynamic canonical summary via `formatMovementBreakdown(...)` (`0 Act. / 0 Canc. / 1 Cont. parcial`) |
-| **Inference / Ad-hoc Branching** | Hardcoded assumption that `marzo.activaciones` == `"Activación"` | **Zero browser inference**, zero provider/date/service/marquilla special cases; legacy pre-contract records lacking `tipo_novedad` safely preserve legacy display without fabricating values |
+| **Backend Targeted Regression Suite** (`pytest` via `backend\.venv`) | **`81 passed, 1 skipped in 25.09s`** (`PYTEST_EXIT=0`) | `test_novedades_classifier.py`, `test_commercial_calendar.py`, `test_rule_engine.py` (`$1.00 COP` R-004 boundary tests), `test_calculation_snapshot.py`, `test_systemic_calculation_corrections.py`, `test_movement_classification_consistency.py`, `test_historical_revalidation_phase8b.py` (against live `50` revalidations), `test_historical_lifecycle_full_protection.py` *(1 skip is pre-existing `test_cw_dec2024_jan2025_real_data_all_eight_services`)* |
+| **Frontend TypeScript Check** (`npx tsc --noEmit`) | **Exit `0`** | Full `frontend/` project |
+| **Frontend Production Build** (`npm run build`) | **Exit `0`** | `Next.js 16.2.9 (Turbopack)` — compiled in `6.0s`, TypeScript in `6.9s`, all static & dynamic routes generated cleanly |
+| **Frontend Movement Classification Assertions** (`Node v24.12.0`) | **`FRONTEND_UNIT_ASSERTIONS: PASS`** | Direct verification of `MOVEMENT_PRESENTATION.PARTIAL_PERIOD.label`, `resolveRowMovementType`, and `formatMovementBreakdown` |
+| **Frozen Business Rules Check** | **Clean (`0` diff)** | `git diff 7cedd90..HEAD -- backend/` empty; `R-001`–`R-004` & `DECIMAL_TOLERANCE_COP = 1.00` untouched |
 
 ---
 
-## 2. Exact Files Changed
+## 6. Remaining Risks
 
-Only **2** frontend presentation files and **1** closure report were written/modified. Zero backend files, rules, thresholds, or database rows were modified (`git diff --stat -- backend/` is empty):
-
-1. **Created:** `frontend/src/lib/mappers/movementClassification.ts` — Pure presentation mapper (`CanonicalMovementType`, `MOVEMENT_PRESENTATION`, `normalizeCanonicalMovementType`, `resolveRowMovementType`, `summarizeMovementCounts`, `formatMovementBreakdown`).
-2. **Modified:** `frontend/src/components/comparison/detail/ComparisonServiceCard.tsx` — Consumes backend canonical movement types & counts across Operational Evidence header, `NO_EVENT` pill, `Mes Anterior` / `Mes Actual` tables, and table footer totals.
-3. **Created (Deliverable):** `FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md` — This controlled closure report.
-*(Pre-existing untracked audit artifact preserved untouched: `PHASE_COMPREHENSIVE_SYSTEM_AUDIT_AND_IMPROVEMENT_ROADMAP.md`.)*
-
----
-
-## 3. Step 2 — Controlled Historical Revalidation Preflight Analysis (HALTED PER STOP GATE)
-
-Following Section `"If any precondition fails, STOP and report it"` of the authorization directive, **zero database writes (`INSERT`, `UPDATE`, `DELETE`) were executed** because preflight verification identified **3 concrete precondition blockers**:
-
-1. **Blocker 1 — Comparison UUID Discrepancy (Precondition 5):**
-   - Prompt specifies ID `d710088b-b694-45ca-997e-f04a257662bb` → **`EXISTS = False`** in `teleco_db`.
-   - Exact existing Claro Fijo July–August 2026 record in `teleco_db` is **`d710088d-b694-45ca-997e-f04a257662bb`** (`EXISTS = True`, `status = COMPLETADA`, `is_deleted = False`).
-2. **Blocker 2 — Phase 8B Clean-Tree Requirement vs. Unauthorized Git Commit (Preconditions 1–4):**
-   - Authoritative `git status --short` is non-empty:
-     - `M frontend/src/components/comparison/detail/ComparisonServiceCard.tsx`
-     - `?? PHASE_COMPREHENSIVE_SYSTEM_AUDIT_AND_IMPROVEMENT_ROADMAP.md`
-     - `?? frontend/src/lib/mappers/movementClassification.ts`
-     - *(Plus `?? FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md`)*
-   - Executing Phase 8B's `verify_clean_working_tree_and_get_build_id()` raised the expected provenance gate refusal (`DirtyWorkingTreeError`), confirming the lock prevents unattributed builds.
-   - Resolving this safely **without** discarding `PHASE_COMPREHENSIVE_SYSTEM_AUDIT_AND_IMPROVEMENT_ROADMAP.md` or modifying the clean-tree guarantee requires **explicit Product Owner authorization to create a local `git commit` on `main`** prior to revalidation execution.
-3. **Blocker 3 — Existing Revalidation Count & Original Status Anchor Discrepancy (Precondition 5):**
-   - Prompt references `"both existing revalidation records"` (implying `2` records), whereas `d710088d-b694-45ca-997e-f04a257662bb` currently has **`1`** existing row in `comparison_revalidations`:
-     - `id = 4af2e0f7-0508-46e3-959b-1be8b462c2af` | `revalidation_number = 1` | `2026-09-17T09:49:24.241741+00:00` | `engine_version = 1.0.0` | `engine_build_id = 344714ce42630f5237b1a452c30bae9687dd1116` | `provenance = AUTHORITATIVE_SHADOW_PIPELINE` | `FAIL -> FAIL` (`54` evaluated / `38` ACTIVACION / `Delta Motor = $4,852,142.62`).
-   - Meanwhile, `comparisons.results` already stores `PASS` (`calculation_timestamp = 2026-09-27T02:35:15.244063+00:00`, pre-lock recalculation).
-   - Product Owner confirmation is needed that the proposed append-only **`revalidation_number = 2`** should record **`original_financial_status = "FAIL"`** (referencing Phase 8B `rev #1` historical baseline) → **`recalculated_financial_status = "PASS"`** (`has_financial_status_change = True`) while leaving `comparisons` and `rev #1` strictly untouched.
-
-### Verified Proposed `rev #2` Cryptographic Provenance & DB Constraint Readiness
-- **Append-Only Repository & DB Constraints Verified Intact:**
-  - `ComparisonRevalidationRepositoryImpl.update` & `.delete` raise `ImmutableRevalidationRecordError`.
-  - PostgreSQL constraints verified on `comparison_revalidations`: `PRIMARY KEY (id)`, `FOREIGN KEY (comparison_id) REFERENCES comparisons(id) ON DELETE RESTRICT`, `uq_comparison_revalidations_provenance UNIQUE (comparison_id, configuration_fingerprint, input_files_digest)`, and `uq_comparison_revalidations_seq UNIQUE (comparison_id, revalidation_number)`.
-- **Verified Proposed `rev #2` Fingerprints (Distinct from `rev #1`, Zero Idempotency Conflict):**
-  - `rev #1` fingerprint (`v1.0.0`): `4a642a54b0bc793bda859fb79d4f2fe3f31b83820cc9666a94cfb51d856ef9ff`
-  - Proposed `rev #2` fingerprint (`engine_version = 1.2.0`, `knowledge_registry_version = 1.1.0`): **`44a651a8d6911e6a86d3028b4c044fd2003e057ba547e03d9004fdbfd8de10ee`**
-  - Verified identical `input_files_digest` across `rev #1` and `rev #2` (same original July/August prefacturas + `Backup JD 20260831.xlsx`): **`a5d55cd92e9e7e98748b2a2ccd732e51d0e792d07f7bce94fb5fe271da108843`**
-
----
-
-## 4. Regression & Acceptance Test Evidence (No Browser Automation)
-
-### 4.1 Frontend Typecheck, Build & Classification Unit Assertions
-| Check | Command | Observed Result |
-| :--- | :--- | :--- |
-| **TypeScript Check** | `npx tsc --noEmit` (in `frontend/`) | **Exit `0`** (zero errors) |
-| **Production Build** | `npm run build` (`Next.js 16.2.9 Turbopack`) | **Exit `0`** (`Compiled successfully in 14.9s`, TypeScript `7.7s`, static/dynamic routes built cleanly) |
-| **Node Unit Assertions (`movementClassification.ts`)** | `node --input-type=module -e "..."` (`Node v24.12.0`) | **`NODE_MOVEMENT_CLASSIFICATION_TESTS: ALL PASSED`** — verified all 4 canonical labels, unknown-type non-inference (`null`), `d710088d` `01FS37S01` -> `"Continuación de período parcial"`, evidence-record lookup fallback, legacy row compatibility (`Activación`/`Cancelación`), and count breakdown (`0 Act. / 0 Canc. / 1 Cont. parcial / 14 Sin novedad`) |
-
-### 4.2 Backend Targeted Regression Suite (`pytest`)
-Executed via `backend\.venv\Scripts\python.exe -m pytest ... -v --tb=short -p no:cacheprovider`:
-- `tests/unit/domain/test_novedades_classifier.py` *(incl. `test_mobile_infrastructure_isolation`)*
-- `tests/unit/domain/test_commercial_calendar.py`
-- `tests/unit/domain/test_rule_engine.py` *(incl. `$1.00 COP` R-004 boundaries)*
-- `tests/unit/domain/test_calculation_snapshot.py`
-- `tests/integration/test_systemic_calculation_corrections.py` *(incl. `test_target_comparison_claro_fijo_fibra_optica_exact_regression` & `test_claro_fijo_cross_service_regression_august_2026`)*
-- `tests/integration/test_movement_classification_consistency.py`
-- `tests/integration/test_historical_revalidation_phase8b.py`
-- `tests/integration/test_historical_lifecycle_full_protection.py`
-
-**Observed Result:** **`81 passed, 1 skipped in 30.50s` (`PYTEST_EXIT=0`)**.  
-*(The single skipped test is pre-existing environment skip `test_cw_dec2024_jan2025_real_data_all_eight_services`; zero tests failed or were relaxed.)*
-
----
-
-## 5. Protected Modules & Database Immutability Verification
-
-### 5.1 Protected Modules Diff Check
-- `git diff --stat -- backend/` returned **empty** — confirming **zero edits** to `R-001`–`R-004`, `DECIMAL_TOLERANCE_COP = 1.00`, `rule_engine.py`, `commercial_calendar.py`, `novedades_classifier.py`, `calculation_engine.py`, and `settings.py`.
-
-### 5.2 PostgreSQL `teleco_db` Pre/Post Read-Only SHA-256 Verification
-| Table / Metric | Pre-Workstream Baseline (`2026-12-07`) | Post-Step-3 Check (`2026-12-07`) | Status |
-| :--- | :---: | :---: | :--- |
-| `comparisons` Row Count | `53` (`34` active `COMPLETADA`) | `53` (`34` active `COMPLETADA`) | **Unchanged** |
-| `comparisons` Global SHA-256 | `16549516183557f7ac39fc8176006fae3a0d25f986753bc6af1e27494ae9965b` | `16549516183557f7ac39fc8176006fae3a0d25f986753bc6af1e27494ae9965b` | **Exact Byte-for-Byte Match** |
-| `comparison_revalidations` Row Count | `49` (`46 rev #1` + `3 rev #2`) | `49` (`46 rev #1` + `3 rev #2`) | **Unchanged (`0` DB writes)** |
-| `comparison_revalidations` Global SHA-256 | `b17e5d75d012e9a46e72ce0ef2ab5b387a72186812998355c7a27403f7670af9` | `b17e5d75d012e9a46e72ce0ef2ab5b387a72186812998355c7a27403f7670af9` | **Exact Byte-for-Byte Match** |
-
----
-
-## 6. Residual Risks & Decision Required to Close Workstream
-
-1. **Pending Append-Only `rev #2` for `d710088d-b694-45ca-997e-f04a257662bb`:** Until Step 2 executes on a clean committed tree, `comparison_revalidations` stops at `rev #1` (`FAIL`, `2026-09-17`), while `comparisons.results` holds `PASS` (`2026-09-27`).
-2. **Legacy Historical JSON Rows:** Comparisons finalized prior to `PARTIAL_PERIOD` UI support whose persisted JSON lacks `tipo_novedad` fall back cleanly to `"Activación"` / `"Cancelación"` without fabricating values.
-3. **Database Append-Only Trigger Gap (`RISK-01`):** Trigger-level DB immutability on `comparison_revalidations` remains deferred to Phase F; repository + FK `ON DELETE RESTRICT` controls remain active.
-4. **Action Required to Complete Closure:** Product Owner confirmation to: (a) target exact comparison UUID `d710088d-b694-45ca-997e-f04a257662bb`, (b) authorize a clean local `git commit` on `main` preserving `PHASE_COMPREHENSIVE_SYSTEM_AUDIT_AND_IMPROVEMENT_ROADMAP.md`, Step 1 frontend changes, and this report so `verify_clean_working_tree_and_get_build_id()` passes honestly, and (c) confirm recording `rev #2` (`original_financial_status = "FAIL"` → `recalculated_financial_status = "PASS"`) in `comparison_revalidations`.
+1. **PostgreSQL Trigger Deferral (`RISK-01`):** `comparison_revalidations` append-only governance is enforced by `ComparisonRevalidationRepositoryImpl` and FK `ON DELETE RESTRICT`; database `BEFORE UPDATE OR DELETE` trigger hardening remains scheduled for **Phase F**.
+2. **Post-Revalidation Closure Report Modification:** Because the Product Owner authorized a single local commit (`5f15686586bb73fa121de60dd61f4b0adb7e474a`) prior to executing `rev #2`, this post-revalidation update to `FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md` leaves `M FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md` in the local working tree as an expected documentation edit until a subsequent documentation commit or follow-up phase commit is authorized.
+3. **Comprehensive Roadmap Phases `A–G` & `D2`:** Remain explicitly unimplemented pending separate Product Owner authorization.

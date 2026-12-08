@@ -1,0 +1,36 @@
+# COMPREHENSIVE IMPLEMENTATION EXECUTION LOG
+
+**Project:** Facturación Teleco / Comparación Prefacturas Teleco  
+**Repository:** `Comparacion_Prefacturas_Teleco`  
+**Primary Branch:** `main`  
+**Authorized Scope:** `Workstream 0 → Phase A → Phase B → Phase C + Phase D1 → Phase E → Phase F → Phase G`  
+**Deferred Scope:** `Phase D2` (Authentication & RBAC — explicitly deferred, zero login/role UI permitted)
+
+---
+
+## Baseline Inventory (Workstream 0 Preflight)
+
+- **Starting Git Branch / HEAD:** `main` @ `5f15686586bb73fa121de60dd61f4b0adb7e474a`
+- **Pending Working-Tree Item Preserved:** `M FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md` (post-revalidation evidence documentation update from FIBRA OPTICA controlled closure)
+- **Alembic Current Revision (`teleco_db`):** `c94e82f10b3a` (`create_comparison_revalidations_table`), `17` public tables (`alembic_version`, `annual_tariff_configs`, `assets`, `comparison_logs`, `comparison_revalidations`, `comparisons`, `cost_centers`, `import_errors`, `import_jobs`, `import_sessions`, `infrastructures`, `inventory_snapshot_items`, `inventory_snapshots`, `master_catalogs`, `sites`, `telecom_lines`, `uploaded_files`)
+- **Operational Database (`localhost:5433/teleco_db`, `server_encoding = WIN1252`):**
+  - `comparisons`: `53` total rows (`34` active `COMPLETADA`, `0` active `BORRADOR`, `12` soft-deleted `COMPLETADA`, `7` soft-deleted `BORRADOR`), global SHA-256 `16549516183557f7ac39fc8176006fae3a0d25f986753bc6af1e27494ae9965b`
+  - `comparison_revalidations`: `50` total rows (`46` `rev #1`, `4` `rev #2`), global SHA-256 `427fa1b5f66b62ef344618f0614a297e975bc4cc18b8332ddbdb810bf3bd08c9`
+  - **Closed FIBRA OPTICA Baseline (`d710088d-b694-45ca-997e-f04a257662bb`):** `rev #2 = dce8d77c-c411-48b0-80b8-9e175b8e0240`, `15` fixed evaluated / `39` mobile excluded / `1 PARTIAL_PERIOD` (`01FS37S01`) / `14 NO_EVENT` / `$233,036.01 COP` / `$0.00 COP` residual / `PASS` (all `9` Claro Fijo Aug 2026 services `PASS`)
+- **Frozen Calculation Rules Baseline:** `R-001`–`R-004` untouched, `DECIMAL_TOLERANCE_COP = 1.00`, zero edits to `rule_engine.py`, `commercial_calendar.py`, `novedades_classifier.py`, `calculation_engine.py`, `settings.py`
+
+---
+
+## Master Phase Execution Ledger
+
+| Stage | Objective | Findings Addressed | Files / Migrations Changed | Tests & Results | Commit SHA (Local `main`) | Remaining Risks | Acceptance Decision |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Workstream 0** | Preflight, closure report preservation & execution log initialization | Baseline verification | `FIBRA_OPTICA_CONTROLLED_CLOSURE_REPORT.md`, `COMPREHENSIVE_IMPLEMENTATION_EXECUTION_LOG.md` (Migrations: None) | Preflight `git`/`alembic`/DB/FE+BE baselines verified at `5f15686` (`81 passed, 1 skipped` BE; `tsc`/`build` exit `0` FE) | Recorded in Stage 0 commit | None | **PASS** |
+| **Phase A** | Date & Period Governance Hardening | `AUD-DATE-01..06`, `AUD-DB-02` *(app)*, `AUD-DB-04` | *Pending execution* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase B** | Document Validation, Provider Context & Export Sanitization | `AUD-DOC-01..07`, `AUD-PROV-01..03`, `AUD-SEC-04`, `AUD-SEC-07` | *Pending Phase A* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase C** | Analyst UX, Error Prevention & Usability Decluttering | `AUD-UX-01..04`, `AUD-EXP-01..05` | *Pending Phase B* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase D1** | Security Hardening Without Login | `AUD-SEC-02..06`, `inventory.py` hardening | *Pending Phase C* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase E** | Performance, Dashboard Aggregation & Maintainability | `AUD-PERF-01..05`, `AUD-UX-05` | *Pending Phase D1* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase F** | Database Hygiene, Schema Hardening & Encoding Governance | `AUD-DB-01..06`, `RISK-01` | *Pending Phase E + PO maintenance window* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase G** | QA, Regression & Final Certification | `AUD-TEST-01..03` + E2E validation | *Pending Phase F* | *Pending* | *Pending* | *Pending* | *PENDING* |
+| **Phase D2** | Authentication & RBAC (`ANALYST`/`AUDITOR`/`ADMIN`) | `AUD-SEC-01` | **DEFERRED (Not Authorized)** | — | — | Requires future PO auth + IdP choice | **DEFERRED** |
