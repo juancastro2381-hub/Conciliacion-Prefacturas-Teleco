@@ -176,7 +176,7 @@ export default function ComparisonDetailPage({ params }: PageProps) {
 
   return (
     <MainLayout>
-      <div className="space-y-6 max-w-6xl mx-auto animate-in fade-in duration-300 text-body">
+      <div className="space-y-6 max-w-7xl mx-auto animate-in fade-in duration-300 text-body">
         {/* Encabezado Corporativo */}
         <ComparisonDetailHeader
           comparison={comparison}
@@ -190,9 +190,9 @@ export default function ComparisonDetailPage({ params }: PageProps) {
         <ComparisonDetailTimeline comparison={comparison} />
 
         {/* Layout Principal Grid (Audit Content + Gestor Documental) */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Main Content Column */}
-          <div className="lg:col-span-2 space-y-6">
+          <div className="xl:col-span-8 2xl:col-span-9 min-w-0 space-y-6">
             {comparison.status === ComparisonStatus.COMPLETADA ? (
               <>
                 {/* Nivel 1: Resumen Ejecutivo */}
@@ -382,7 +382,7 @@ export default function ComparisonDetailPage({ params }: PageProps) {
           </div>
 
           {/* Sidebar Column */}
-          <div className="space-y-6">
+          <div className="xl:col-span-4 2xl:col-span-3 min-w-0 space-y-6">
             {/* Gestor Documental */}
             <ComparisonDetailFiles comparison={comparison} onUploadSuccess={refetch} />
           </div>

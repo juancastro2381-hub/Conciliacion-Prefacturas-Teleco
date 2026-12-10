@@ -24,6 +24,7 @@ from src.domain.services.comparison_lifecycle_policy import (
     lock_and_load_active_comparison,
     rollback_if_in_transaction,
 )
+from src.infrastructure.database.audit_encoding import prepare_audit_message
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 
@@ -76,14 +77,15 @@ class ComparisonRepositoryImpl(ComparisonRepository):
     ) -> Comparison:
         """Crea la comparación y persiste COMPARISON_CREATED en una única transacción atómica."""
         model = self._to_model(entity)
-        audit_log = ComparisonLogModel(
-            id=uuid.uuid4(),
-            comparison_id=entity.id,
-            event_type=LogEventTypeEnum.COMPARISON_CREATED,
-            severity=LogSeverityEnum.INFO,
-            message=log_message,
-        )
         try:
+            normalized_message = await prepare_audit_message(self.session, log_message)
+            audit_log = ComparisonLogModel(
+                id=uuid.uuid4(),
+                comparison_id=entity.id,
+                event_type=LogEventTypeEnum.COMPARISON_CREATED,
+                severity=LogSeverityEnum.INFO,
+                message=normalized_message,
+            )
             self.session.add(model)
             await self.session.flush()
             self.session.add(audit_log)

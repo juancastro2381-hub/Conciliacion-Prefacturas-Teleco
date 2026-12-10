@@ -142,6 +142,7 @@ async def create_comparison(
                 "error_code": "DUPLICATE_ACTIVE_COMPARISON",
                 "message": str(exc),
                 "existing_comparison_id": exc.existing_comparison_id,
+                "existing_name": exc.existing_name,
                 "provider": exc.provider,
                 "month_previous": exc.month_previous.isoformat(),
                 "month_current": exc.month_current.isoformat(),

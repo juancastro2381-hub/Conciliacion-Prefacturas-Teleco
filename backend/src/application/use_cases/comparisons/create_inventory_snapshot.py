@@ -19,6 +19,7 @@ from src.domain.services.comparison_lifecycle_policy import (
     rollback_if_in_transaction,
 )
 from src.infrastructure.database.models.comparison_model import ComparisonModel
+from src.infrastructure.database.audit_encoding import prepare_audit_message
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.infrastructure.database.models.telecom_line_model import TelecomLineModel
 from src.infrastructure.database.models.inventory_snapshot_model import InventorySnapshotModel
@@ -97,12 +98,16 @@ class CreateInventorySnapshotUseCase:
                     items.append(item)
 
                 # 5. Agregar log a la comparación
+                log_message = await prepare_audit_message(
+                    self.session,
+                    f"Snapshot de inventario '{dto.snapshot_name}' congelado con {len(items)} líneas.",
+                )
                 log_entry = ComparisonLogModel(
                     id=uuid.uuid4(),
                     comparison_id=dto.comparison_id,
                     event_type="SNAPSHOT_CREATED",
                     severity="INFO",
-                    message=f"Snapshot de inventario '{dto.snapshot_name}' congelado con {len(items)} líneas."
+                    message=log_message,
                 )
                 self.session.add(log_entry)
 

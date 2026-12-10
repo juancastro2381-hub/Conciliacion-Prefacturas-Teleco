@@ -10,7 +10,8 @@ export class ApiClientError extends Error {
   constructor(
     public status: number,
     public detail: string,
-    public code?: string
+    public code?: string,
+    public data?: Record<string, unknown>
   ) {
     super(`API Error ${status}: ${detail}`);
     this.name = "ApiClientError";
@@ -21,19 +22,33 @@ async function handleResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
     let code: string | undefined;
+    let data: Record<string, unknown> | undefined;
     try {
       const errBody = await response.json();
       if (typeof errBody.detail === "string") {
         detail = errBody.detail;
       } else if (errBody.detail && typeof errBody.detail === "object") {
-        detail = errBody.detail.message ?? detail;
-        code = errBody.detail.error_code ?? errBody.code;
+        const detailObj = errBody.detail as Record<string, unknown>;
+        detail =
+          typeof detailObj.message === "string" ? detailObj.message : detail;
+        code =
+          typeof detailObj.error_code === "string"
+            ? detailObj.error_code
+            : (errBody.code as string | undefined);
+        data = detailObj;
+      } else if (typeof errBody.message === "string") {
+        detail = errBody.message;
+        data = errBody as Record<string, unknown>;
       }
-      code = code ?? errBody.code;
+      code =
+        code ??
+        (typeof errBody.error_code === "string"
+          ? errBody.error_code
+          : (errBody.code as string | undefined));
     } catch {
       // No JSON body
     }
-    throw new ApiClientError(response.status, detail, code);
+    throw new ApiClientError(response.status, detail, code, data);
   }
 
   // 204 No Content

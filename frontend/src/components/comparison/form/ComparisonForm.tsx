@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, Calendar, Loader2, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calendar, ExternalLink, Loader2, Sparkles } from "lucide-react";
 
 import { ProviderSelect } from "@/components/comparison/form/ProviderSelect";
 import { MonthSelector } from "@/components/comparison/form/MonthSelector";
@@ -12,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { EnterpriseCard } from "@/components/ui/enterprise/EnterpriseCard";
 import { EnterprisePanel } from "@/components/ui/enterprise/EnterprisePanel";
 import { EnterpriseAlert } from "@/components/ui/enterprise/EnterpriseAlert";
+import { ApiClientError } from "@/lib/api/client";
 import { ComparisonService } from "@/lib/services/comparison.service";
 import { notify } from "@/lib/services/notify";
 import { formatMonthYear, formatPeriodRange, getProviderLabel } from "@/lib/formatters";
@@ -26,10 +28,22 @@ import {
   isAnnualCrossoverPeriod,
 } from "@/lib/periodGovernance";
 
+interface DuplicateConflictInfo {
+  message: string;
+  existingComparisonId?: string;
+  existingStatus?: string;
+  existingName?: string;
+  provider?: string;
+  monthPrevious?: string;
+  monthCurrent?: string;
+}
+
 export function ComparisonForm() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [duplicateConflict, setDuplicateConflict] = useState<DuplicateConflictInfo | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const isSubmittingRef = useRef(false);
 
   const {
@@ -56,6 +70,12 @@ export function ComparisonForm() {
   const providerValue = watch("provider");
   const monthPrevValue = watch("month_previous");
   const monthCurrValue = watch("month_current");
+
+  // Limpiar errores de envío previo cuando cambia el paso, proveedor o período
+  useEffect(() => {
+    setDuplicateConflict(null);
+    setSubmitError(null);
+  }, [step, providerValue, monthPrevValue, monthCurrValue]);
 
   // Derivar automáticamente month_previous consecutivo cuando cambia month_current
   useEffect(() => {
@@ -132,6 +152,8 @@ export function ComparisonForm() {
     }
     isSubmittingRef.current = true;
     setIsSubmitting(true);
+    setDuplicateConflict(null);
+    setSubmitError(null);
     try {
       const response = await ComparisonService.createComparison({
         name: values.name,
@@ -141,9 +163,53 @@ export function ComparisonForm() {
       });
       notify.success("Comparación en borrador creada exitosamente.");
       router.push(`/comparisons/${response.id}`);
-    } catch (err: any) {
-      console.error(err);
-      notify.error(err.detail || "Falla al crear el registro de comparación.");
+    } catch (err: unknown) {
+      if (err instanceof ApiClientError) {
+        if (err.status === 409) {
+          const data = err.data ?? {};
+          const existingId =
+            typeof data.existing_comparison_id === "string"
+              ? data.existing_comparison_id
+              : undefined;
+          const existingStatus =
+            typeof data.existing_status === "string"
+              ? data.existing_status
+              : undefined;
+          const existingName =
+            typeof data.existing_name === "string"
+              ? data.existing_name
+              : undefined;
+          const conflictProvider =
+            typeof data.provider === "string" ? data.provider : values.provider;
+          const conflictPrev =
+            typeof data.month_previous === "string"
+              ? data.month_previous
+              : values.month_previous;
+          const conflictCurr =
+            typeof data.month_current === "string"
+              ? data.month_current
+              : values.month_current;
+
+          setDuplicateConflict({
+            message: err.detail,
+            existingComparisonId: existingId,
+            existingStatus,
+            existingName,
+            provider: conflictProvider,
+            monthPrevious: conflictPrev,
+            monthCurrent: conflictCurr,
+          });
+          notify.error(err.detail);
+        } else {
+          setSubmitError(err.detail);
+          notify.error(err.detail);
+        }
+      } else {
+        const msg =
+          "No se pudo conectar con el servidor de conciliación. Verifique que el servicio backend esté disponible e intente nuevamente.";
+        setSubmitError(msg);
+        notify.error(msg);
+      }
     } finally {
       isSubmittingRef.current = false;
       setIsSubmitting(false);
@@ -347,6 +413,59 @@ export function ComparisonForm() {
                     </div>
                   )}
                 </div>
+
+                {duplicateConflict && (
+                  <div className="space-y-3" role="alert" data-testid="duplicate-conflict-alert">
+                    <EnterpriseAlert
+                      type="warning"
+                      title="Comparación ya existente para este proveedor y período"
+                      description={duplicateConflict.message}
+                    />
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-body-sm">
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-foreground">
+                          {duplicateConflict.existingName || "Comparación activa registrada"}
+                        </p>
+                        <p className="text-caption text-muted-foreground">
+                          Proveedor: <strong>{duplicateConflict.provider}</strong>
+                          {duplicateConflict.monthPrevious && duplicateConflict.monthCurrent && (
+                            <>
+                              {" · "}Período:{" "}
+                              <strong>
+                                {formatMonthYear(duplicateConflict.monthPrevious)} →{" "}
+                                {formatMonthYear(duplicateConflict.monthCurrent)}
+                              </strong>
+                            </>
+                          )}
+                          {duplicateConflict.existingStatus && (
+                            <>
+                              {" · "}Estado: <strong>{duplicateConflict.existingStatus}</strong>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      {duplicateConflict.existingComparisonId && (
+                        <Link
+                          href={`/comparisons/${duplicateConflict.existingComparisonId}`}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-primary-foreground font-bold text-caption hover:bg-primary/90 transition-colors shrink-0"
+                        >
+                          Ver comparación existente
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {submitError && (
+                  <div role="alert" data-testid="submit-error-alert">
+                    <EnterpriseAlert
+                      type="error"
+                      title="No se pudo crear la comparación"
+                      description={submitError}
+                    />
+                  </div>
+                )}
               </div>
             )}
 

@@ -62,9 +62,9 @@ export function ComparisonDetailExecutiveSummary({
     >
       <div className="space-y-4">
         {/* KPI Grid (Level 1) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* KPI 1: Estado y Coincidencias */}
-          <div className="p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
+          <div className="min-w-0 p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="text-[11px] font-bold uppercase tracking-wider">Estado General</span>
               {isAllPass ? (
@@ -82,7 +82,7 @@ export function ComparisonDetailExecutiveSummary({
           </div>
 
           {/* KPI 2: Servicios Auditados */}
-          <div className="p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
+          <div className="min-w-0 p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="text-[11px] font-bold uppercase tracking-wider">Categorías</span>
               <Layers className="h-4 w-4 text-primary" />
@@ -96,12 +96,12 @@ export function ComparisonDetailExecutiveSummary({
           </div>
 
           {/* KPI 3: Variación Neta */}
-          <div className="p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
+          <div className="min-w-0 p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="text-[11px] font-bold uppercase tracking-wider">Delta Neto Total</span>
               <TrendingUp className="h-4 w-4 text-primary" />
             </div>
-            <p className="text-h3 font-black tracking-tight text-foreground font-mono tabular-nums">
+            <p className="text-h3 font-black tracking-tight text-foreground font-mono tabular-nums whitespace-nowrap">
               {formatCurrency(totalDeltaReal)}
             </p>
             <p className="text-[11px] text-muted-foreground font-mono">
@@ -110,7 +110,7 @@ export function ComparisonDetailExecutiveSummary({
           </div>
 
           {/* KPI 4: Período y Soporte */}
-          <div className="p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
+          <div className="min-w-0 p-3.5 rounded-xl border border-border/70 bg-card shadow-2xs space-y-1">
             <div className="flex items-center justify-between text-muted-foreground">
               <span className="text-[11px] font-bold uppercase tracking-wider">Período Auditado</span>
               <Calendar className="h-4 w-4 text-muted-foreground" />

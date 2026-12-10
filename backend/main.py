@@ -104,6 +104,48 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
 # ------------------------------------------------------------------ #
 
 
+class SafeServerErrorMiddleware:
+    """
+    Captures any unhandled exception escaping FastAPI's inner router/exception handlers
+    inside CORSMiddleware's scope so CORS headers are always applied to HTTP 500 JSON errors.
+    """
+
+    def __init__(self, asgi_app):
+        self.asgi_app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.asgi_app(scope, receive, send)
+            return
+
+        response_started = False
+
+        async def send_wrapper(message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
+            await send(message)
+
+        try:
+            await self.asgi_app(scope, receive, send_wrapper)
+        except Exception:
+            logger.exception(
+                "Unhandled exception during %s %s",
+                scope.get("method", "HTTP"),
+                scope.get("path", ""),
+            )
+            if response_started:
+                raise
+            response = JSONResponse(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                content={
+                    "error_code": "INTERNAL_SERVER_ERROR",
+                    "message": "Error interno del servidor.",
+                },
+            )
+            await response(scope, receive, send)
+
+
 class SecurityHeadersMiddleware:
     """Inyecta cabeceras HTTP defensivas estándar y Cache-Control en rutas API."""
 
@@ -132,7 +174,9 @@ class SecurityHeadersMiddleware:
         await self.asgi_app(scope, receive, send_wrapper)
 
 
+# LIFO registration order: outer SecurityHeaders -> middle CORS -> inner SafeServerError -> FastAPI app
 _allow_wildcard = any(o.strip() == "*" for o in settings.ALLOWED_ORIGINS)
+app.add_middleware(SafeServerErrorMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,

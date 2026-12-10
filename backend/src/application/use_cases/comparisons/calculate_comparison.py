@@ -45,6 +45,7 @@ from src.infrastructure.config.settings import settings
 from src.infrastructure.database.models.comparison_model import ComparisonModel
 from src.infrastructure.database.models.comparison_revalidation_model import ComparisonRevalidationModel
 from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
+from src.infrastructure.database.audit_encoding import prepare_audit_message
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.infrastructure.repositories.comparison_revalidation_repository_impl import ComparisonRevalidationRepositoryImpl
 from src.application.dtos.comparison_dto import ComparisonDTO
@@ -719,12 +720,9 @@ class CalculateComparisonUseCase:
 
             # Registrar log de éxito con resumen de trazabilidad y fingerprint
             trace_summary = trace_report["validacion_flujo"]
-            audit_log = ComparisonLogModel(
-                id=uuid.uuid4(),
-                comparison_id=comparison_id,
-                event_type=LogEventTypeEnum.COMPARISON_EXECUTED,
-                severity=LogSeverityEnum.INFO,
-                message=(
+            audit_message = await prepare_audit_message(
+                self.session,
+                (
                     f"Conciliación calculada exitosamente. "
                     f"Fingerprint: {calc_snapshot.configuration_fingerprint[:12]}... | "
                     f"Engine: v{calc_snapshot.engine_version} | Rules: v{calc_snapshot.rules_version} | "
@@ -733,7 +731,14 @@ class CalculateComparisonUseCase:
                     f"Backup ({provider_enum.value}): {trace_summary['lineas_backup_proveedor']} registros, "
                     f"Novedades al motor: {trace_summary['novedades_que_llegan_al_motor']}, "
                     f"Infraestructuras evaluadas: {trace_summary['infraestructuras_en_motor']}."
-                )
+                ),
+            )
+            audit_log = ComparisonLogModel(
+                id=uuid.uuid4(),
+                comparison_id=comparison_id,
+                event_type=LogEventTypeEnum.COMPARISON_EXECUTED,
+                severity=LogSeverityEnum.INFO,
+                message=audit_message,
             )
             self.session.add(audit_log)
             await self.session.commit()

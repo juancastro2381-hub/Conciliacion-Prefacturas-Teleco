@@ -143,14 +143,14 @@ function RuleTraceCard({ rule, formatCurrency }: RuleTraceProps) {
         )}
 
         {isExpanded && hasDetails && (
-          <div className="mt-2 border border-border/60 rounded-lg overflow-hidden animate-in fade-in duration-150">
-            <table className="w-full text-left font-mono text-[11px]">
+          <div className="mt-2 border border-border/60 rounded-lg overflow-x-auto animate-in fade-in duration-150">
+            <table className="w-full min-w-[480px] text-left font-mono text-[11px]">
               <thead className="bg-muted/40 text-muted-foreground border-b border-border/40">
                 <tr>
-                  <th className="p-2">Marquilla</th>
-                  <th className="p-2">Fecha Original</th>
-                  <th className="p-2">Día Ajustado</th>
-                  <th className="p-2">Regla</th>
+                  <th className="p-2 whitespace-nowrap">Marquilla</th>
+                  <th className="p-2 whitespace-nowrap">Fecha Original</th>
+                  <th className="p-2 whitespace-nowrap">Día Ajustado</th>
+                  <th className="p-2 whitespace-nowrap">Regla</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/30">
@@ -301,14 +301,14 @@ export function ComparisonServiceCard({
       {isExpanded && (
         <div className="p-4 border-t border-border/40 space-y-5 animate-in fade-in duration-200 bg-muted/[0.02]">
           {/* Top Metric Cards Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 pb-3 border-b border-border/40">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 pb-3 border-b border-border/40">
             {/* Metric 1: Contraprestación */}
             {val.tasa_ajuste && val.tasa_ajuste > 0 ? (
-              <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+              <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
                 <span className="text-[11px] font-bold text-amber-600 uppercase tracking-wider block">
                   Tarifa {prevMonthName} / {currMonthName}
                 </span>
-                <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums">
+                <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums whitespace-nowrap">
                   {formatCurrency(val.contraprestacion)}
                 </p>
                 <span className="text-[10px] text-amber-600 font-semibold block mt-0.5">
@@ -316,11 +316,11 @@ export function ComparisonServiceCard({
                 </span>
               </div>
             ) : (
-              <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+              <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
                 <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                   Contraprestación Base
                 </span>
-                <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums">
+                <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums whitespace-nowrap">
                   {formatCurrency(val.contraprestacion)}
                 </p>
                 <span className="text-[10px] text-muted-foreground block mt-0.5">
@@ -330,11 +330,11 @@ export function ComparisonServiceCard({
             )}
 
             {/* Metric 2: Tarifa Diaria */}
-            <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+            <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                 Tarifa Diaria (55%)
               </span>
-              <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums">
+              <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums whitespace-nowrap">
                 {formatCurrency(val.r55)}
               </p>
               <span className="text-[10px] text-muted-foreground block mt-0.5">
@@ -343,7 +343,7 @@ export function ComparisonServiceCard({
             </div>
 
             {/* Metric 3: Cantidad¹ */}
-            <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+            <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                 Cantidad¹
               </span>
@@ -374,11 +374,11 @@ export function ComparisonServiceCard({
             </div>
 
             {/* Metric 4: Delta Real */}
-            <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+            <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                 Delta Real Prefactura
               </span>
-              <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums">
+              <p className="text-body-sm font-mono font-bold text-foreground mt-0.5 tabular-nums whitespace-nowrap">
                 {formatCurrency(val.diferencia)}
               </p>
               <span className="text-[10px] text-muted-foreground block mt-0.5">
@@ -387,11 +387,11 @@ export function ComparisonServiceCard({
             </div>
 
             {/* Metric 5: Delta Motor */}
-            <div className="p-2.5 rounded-lg bg-muted/20 border border-border/40">
+            <div className="min-w-0 p-2.5 rounded-lg bg-muted/20 border border-border/40">
               <span className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider block">
                 Delta Motor Calculado
               </span>
-              <p className="text-body-sm font-mono font-bold text-primary mt-0.5 tabular-nums">
+              <p className="text-body-sm font-mono font-bold text-primary mt-0.5 tabular-nums whitespace-nowrap">
                 {formatCurrency(val.resultado_final)}
               </p>
               <span className="text-[10px] text-muted-foreground block mt-0.5">
@@ -435,11 +435,11 @@ export function ComparisonServiceCard({
             <div className="space-y-4 pt-2 animate-in fade-in duration-200">
               {/* Novedades Mes Anterior */}
               <div className="space-y-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h5 className="text-caption font-bold text-foreground uppercase tracking-wider">
                     Novedades {prevMonthName} (Mes Anterior)
                   </h5>
-                  <span className="text-caption font-mono font-bold text-muted-foreground">
+                  <span className="text-caption font-mono font-bold text-muted-foreground tabular-nums whitespace-nowrap">
                     Neto: {formatCurrency(val.marzo?.neto || 0)}
                   </span>
                 </div>
@@ -449,15 +449,15 @@ export function ComparisonServiceCard({
                     No se registraron novedades en {prevMonthName} para esta categoría.
                   </p>
                 ) : (
-                  <div className="border border-border/50 rounded-lg overflow-hidden bg-card">
+                  <div className="border border-border/50 rounded-lg overflow-x-auto bg-card">
                     <table className="w-full text-left font-mono text-caption">
                       <thead className="bg-muted/30 text-[11px] uppercase text-muted-foreground border-b border-border/40">
                         <tr>
-                          <th className="py-2 px-3">Marquilla</th>
-                          <th className="py-2 px-3">Nombre Tenedor</th>
-                          <th className="py-2 px-3">Movimiento</th>
-                          <th className="py-2 px-3 text-center">Días</th>
-                          <th className="py-2 px-3 text-right">Valor COP (55%)</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Marquilla</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Nombre Tenedor</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Movimiento</th>
+                          <th className="py-2 px-2 sm:px-2.5 text-center whitespace-nowrap">Días</th>
+                          <th className="py-2 px-2 sm:px-2.5 text-right whitespace-nowrap">Valor COP (55%)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/30">
@@ -465,21 +465,21 @@ export function ComparisonServiceCard({
                           const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
                           return (
                             <tr key={`prev-act-${idx}`} className="hover:bg-muted/10">
-                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 font-bold text-foreground whitespace-nowrap">
                                 {act.marquilla}
                               </td>
-                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                              <td className="py-2 px-2 sm:px-2.5 text-muted-foreground max-w-[130px] sm:max-w-[175px] xl:max-w-[155px] 2xl:max-w-[210px]">
                                 <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
                                   {act.nombre_tenedor || "N/A"}
                                 </span>
                               </td>
-                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                              <td className={`py-2 px-2 sm:px-2.5 font-bold leading-snug 2xl:whitespace-nowrap ${presentation.textClass}`}>
                                 {presentation.label}
                               </td>
-                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                              <td className="py-2 px-2 sm:px-2.5 text-center font-semibold text-foreground whitespace-nowrap">
                                 {act.dia}
                               </td>
-                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
                                 {formatCurrency(act.valor)}
                               </td>
                             </tr>
@@ -489,34 +489,34 @@ export function ComparisonServiceCard({
                           const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
                           return (
                             <tr key={`prev-canc-${idx}`} className="hover:bg-muted/10">
-                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 font-bold text-foreground whitespace-nowrap">
                                 {canc.marquilla}
                               </td>
-                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                              <td className="py-2 px-2 sm:px-2.5 text-muted-foreground max-w-[130px] sm:max-w-[175px] xl:max-w-[155px] 2xl:max-w-[210px]">
                                 <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
                                   {canc.nombre_tenedor || "N/A"}
                                 </span>
                               </td>
-                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                              <td className={`py-2 px-2 sm:px-2.5 font-bold leading-snug 2xl:whitespace-nowrap ${presentation.textClass}`}>
                                 {presentation.label}
                               </td>
-                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                              <td className="py-2 px-2 sm:px-2.5 text-center font-semibold text-foreground whitespace-nowrap">
                                 {canc.dia}
                               </td>
-                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
                                 {formatCurrency(canc.valor)}
                               </td>
                             </tr>
                           );
                         })}
                         <tr className="bg-muted/40 font-bold border-t border-border/50">
-                          <td className="py-2 px-3 text-foreground" colSpan={2}>
+                          <td className="py-2 px-2 sm:px-2.5 text-foreground whitespace-nowrap" colSpan={2}>
                             TOTAL {prevMonthName.toUpperCase()}
                           </td>
-                          <td className="py-2 px-3 text-foreground" colSpan={2}>
+                          <td className="py-2 px-2 sm:px-2.5 text-foreground" colSpan={2}>
                             {formatMovementBreakdown(prevSummary)}
                           </td>
-                          <td className="py-2 px-3 text-right text-foreground font-mono tabular-nums">
+                          <td className="py-2 px-2 sm:px-2.5 text-right text-foreground font-mono tabular-nums whitespace-nowrap">
                             {formatCurrency(val.marzo?.neto || 0)}
                           </td>
                         </tr>
@@ -528,11 +528,11 @@ export function ComparisonServiceCard({
 
               {/* Novedades Mes Actual */}
               <div className="space-y-2 pt-2">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h5 className="text-caption font-bold text-foreground uppercase tracking-wider">
                     Novedades {currMonthName} (Mes Actual)
                   </h5>
-                  <span className="text-caption font-mono font-bold text-muted-foreground">
+                  <span className="text-caption font-mono font-bold text-muted-foreground tabular-nums whitespace-nowrap">
                     Neto: {formatCurrency(val.abril?.neto || 0)}
                   </span>
                 </div>
@@ -542,15 +542,15 @@ export function ComparisonServiceCard({
                     No se registraron novedades en {currMonthName} para esta categoría.
                   </p>
                 ) : (
-                  <div className="border border-border/50 rounded-lg overflow-hidden bg-card">
+                  <div className="border border-border/50 rounded-lg overflow-x-auto bg-card">
                     <table className="w-full text-left font-mono text-caption">
                       <thead className="bg-muted/30 text-[11px] uppercase text-muted-foreground border-b border-border/40">
                         <tr>
-                          <th className="py-2 px-3">Marquilla</th>
-                          <th className="py-2 px-3">Nombre Tenedor</th>
-                          <th className="py-2 px-3">Movimiento</th>
-                          <th className="py-2 px-3 text-center">Días</th>
-                          <th className="py-2 px-3 text-right">Valor COP (55%)</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Marquilla</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Nombre Tenedor</th>
+                          <th className="py-2 px-2 sm:px-2.5 whitespace-nowrap">Movimiento</th>
+                          <th className="py-2 px-2 sm:px-2.5 text-center whitespace-nowrap">Días</th>
+                          <th className="py-2 px-2 sm:px-2.5 text-right whitespace-nowrap">Valor COP (55%)</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/30">
@@ -558,21 +558,21 @@ export function ComparisonServiceCard({
                           const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
                           return (
                             <tr key={`curr-act-${idx}`} className="hover:bg-muted/10">
-                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 font-bold text-foreground whitespace-nowrap">
                                 {act.marquilla}
                               </td>
-                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                              <td className="py-2 px-2 sm:px-2.5 text-muted-foreground max-w-[130px] sm:max-w-[175px] xl:max-w-[155px] 2xl:max-w-[210px]">
                                 <span className="block truncate" title={act.nombre_tenedor || "N/A"}>
                                   {act.nombre_tenedor || "N/A"}
                                 </span>
                               </td>
-                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                              <td className={`py-2 px-2 sm:px-2.5 font-bold leading-snug 2xl:whitespace-nowrap ${presentation.textClass}`}>
                                 {presentation.label}
                               </td>
-                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                              <td className="py-2 px-2 sm:px-2.5 text-center font-semibold text-foreground whitespace-nowrap">
                                 {act.dias}
                               </td>
-                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
                                 {formatCurrency(act.valor)}
                               </td>
                             </tr>
@@ -582,34 +582,34 @@ export function ComparisonServiceCard({
                           const presentation = MOVEMENT_PRESENTATION[canonicalType as keyof typeof MOVEMENT_PRESENTATION];
                           return (
                             <tr key={`curr-canc-${idx}`} className="hover:bg-muted/10">
-                              <td className="py-2 px-3 font-bold text-foreground whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 font-bold text-foreground whitespace-nowrap">
                                 {canc.marquilla}
                               </td>
-                              <td className="py-2 px-3 text-muted-foreground max-w-[200px] sm:max-w-[280px]">
+                              <td className="py-2 px-2 sm:px-2.5 text-muted-foreground max-w-[130px] sm:max-w-[175px] xl:max-w-[155px] 2xl:max-w-[210px]">
                                 <span className="block truncate" title={canc.nombre_tenedor || "N/A"}>
                                   {canc.nombre_tenedor || "N/A"}
                                 </span>
                               </td>
-                              <td className={`py-2 px-3 font-bold whitespace-nowrap ${presentation.textClass}`}>
+                              <td className={`py-2 px-2 sm:px-2.5 font-bold leading-snug 2xl:whitespace-nowrap ${presentation.textClass}`}>
                                 {presentation.label}
                               </td>
-                              <td className="py-2 px-3 text-center font-semibold text-foreground">
+                              <td className="py-2 px-2 sm:px-2.5 text-center font-semibold text-foreground whitespace-nowrap">
                                 {canc.dias_sin_facturar} (Inactivos)
                               </td>
-                              <td className="py-2 px-3 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
+                              <td className="py-2 px-2 sm:px-2.5 text-right font-bold text-foreground tabular-nums whitespace-nowrap">
                                 {formatCurrency(canc.valor)}
                               </td>
                             </tr>
                           );
                         })}
                         <tr className="bg-muted/40 font-bold border-t border-border/50">
-                          <td className="py-2 px-3 text-foreground" colSpan={2}>
+                          <td className="py-2 px-2 sm:px-2.5 text-foreground whitespace-nowrap" colSpan={2}>
                             TOTAL {currMonthName.toUpperCase()}
                           </td>
-                          <td className="py-2 px-3 text-foreground" colSpan={2}>
+                          <td className="py-2 px-2 sm:px-2.5 text-foreground" colSpan={2}>
                             {formatMovementBreakdown(currSummary)}
                           </td>
-                          <td className="py-2 px-3 text-right text-foreground font-mono tabular-nums">
+                          <td className="py-2 px-2 sm:px-2.5 text-right text-foreground font-mono tabular-nums whitespace-nowrap">
                             {formatCurrency(val.abril?.neto || 0)}
                           </td>
                         </tr>
@@ -645,17 +645,17 @@ export function ComparisonServiceCard({
 
             {/* Comparative Summary 3-Column Box */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 text-caption">
-              <div className="p-2 rounded bg-background border border-border/40">
+              <div className="min-w-0 p-2 rounded bg-background border border-border/40">
                 <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Delta Real Prefactura</span>
-                <span className="font-mono font-bold text-foreground text-body-sm tabular-nums">{formatCurrency(val.diferencia)}</span>
+                <span className="font-mono font-bold text-foreground text-body-sm tabular-nums whitespace-nowrap">{formatCurrency(val.diferencia)}</span>
               </div>
-              <div className="p-2 rounded bg-background border border-border/40">
+              <div className="min-w-0 p-2 rounded bg-background border border-border/40">
                 <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Delta Motor Calculado</span>
-                <span className="font-mono font-bold text-primary text-body-sm tabular-nums">{formatCurrency(val.resultado_final)}</span>
+                <span className="font-mono font-bold text-primary text-body-sm tabular-nums whitespace-nowrap">{formatCurrency(val.resultado_final)}</span>
               </div>
-              <div className="p-2 rounded bg-background border border-border/40">
+              <div className="min-w-0 p-2 rounded bg-background border border-border/40">
                 <span className="text-muted-foreground text-[10px] uppercase block font-semibold">Diferencia no justificada</span>
-                <span className={`font-mono font-bold text-body-sm tabular-nums ${isPass ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
+                <span className={`font-mono font-bold text-body-sm tabular-nums whitespace-nowrap ${isPass ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"}`}>
                   {formatCurrency(diffAbs)}
                 </span>
               </div>

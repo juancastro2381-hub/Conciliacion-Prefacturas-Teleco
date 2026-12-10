@@ -13,7 +13,7 @@ import {
   History, 
   PlusCircle, 
   Sliders,
-  TrendingUp
+  X
 } from "lucide-react";
 import React from "react";
 
@@ -56,13 +56,24 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-export function Sidebar() {
+interface SidebarProps {
+  onNavigate?: () => void;
+  onClose?: () => void;
+  className?: string;
+}
+
+export function Sidebar({ onNavigate, onClose, className }: SidebarProps = {}) {
   const pathname = usePathname();
 
   return (
-    <aside className="w-64 min-h-screen bg-sidebar border-r border-sidebar-border flex flex-col select-none">
+    <aside
+      className={cn(
+        "w-64 shrink-0 min-h-screen bg-sidebar border-r border-sidebar-border flex flex-col select-none",
+        className
+      )}
+    >
       {/* Logo / Brand */}
-      <div className="px-6 py-5 border-b border-sidebar-border">
+      <div className="px-6 py-5 border-b border-sidebar-border flex items-center justify-between gap-2">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground font-black text-sm shadow-xs">
             T
@@ -74,6 +85,16 @@ export function Sidebar() {
             <p className="text-caption text-sidebar-foreground/60 font-semibold mt-0.5">Teleco Audit</p>
           </div>
         </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Cerrar menú de navegación"
+            className="lg:hidden p-1.5 rounded-md text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Navigation */}
@@ -96,6 +117,7 @@ export function Sidebar() {
                 <Link
                   id={item.id}
                   href={item.href}
+                  onClick={onNavigate}
                   className={cn(
                     "flex items-center gap-3 px-3 py-2.5 rounded-lg text-body transition-all",
                     isActive

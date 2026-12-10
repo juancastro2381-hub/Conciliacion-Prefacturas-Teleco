@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.infrastructure.database.models.uploaded_file_model import UploadedFileModel
+from src.infrastructure.database.audit_encoding import prepare_audit_message
 from src.infrastructure.database.models.comparison_log_model import ComparisonLogModel
 from src.domain.enums.log_event_type_enum import LogEventTypeEnum
 from src.domain.enums.log_severity_enum import LogSeverityEnum
@@ -197,12 +198,16 @@ class UploadComparisonFileUseCase:
                 await self.session.flush()
 
                 # 4. Registrar log de auditoría
+                audit_message = await prepare_audit_message(
+                    self.session,
+                    f"Archivo cargado exitosamente: {file_name} ({file_type})",
+                )
                 audit_log = ComparisonLogModel(
                     id=uuid.uuid4(),
                     comparison_id=comparison_id,
                     event_type=LogEventTypeEnum.FILE_UPLOADED,
                     severity=LogSeverityEnum.INFO,
-                    message=f"Archivo cargado exitosamente: {file_name} ({file_type})"
+                    message=audit_message,
                 )
                 self.session.add(audit_log)
 

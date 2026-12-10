@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { useForm } from "react-hook-form";
 import { ComparisonForm } from "@/components/comparison/form/ComparisonForm";
 import { MonthSelector } from "@/components/comparison/form/MonthSelector";
+import { ApiClientError } from "@/lib/api/client";
 import { ComparisonService } from "@/lib/services/comparison.service";
 import { notify } from "@/lib/services/notify";
 import { ComparisonStatus, Provider } from "@/types/comparison";
@@ -324,5 +325,86 @@ describe("UAT-OBS-01 & UAT-OBS-02 — MonthSelector & ComparisonForm Wizard", ()
     await waitFor(() => {
       expect(pushMock).toHaveBeenCalledWith("/comparisons/draft-uuid-001");
     });
+  });
+
+  it("HTTP 409 conflict displays structured message, existing status, and direct link instead of generic failure", async () => {
+    vi.mocked(ComparisonService.createComparison).mockRejectedValueOnce(
+      new ApiClientError(
+        409,
+        "Ya existe una comparación activa para MOVISTAR_FIJO en el período 2026-01 → 2026-02 (ID: 770b2a02-42dc-4e11-ad5f-605576751557, estado: COMPLETADA).",
+        "DUPLICATE_ACTIVE_COMPARISON",
+        {
+          error_code: "DUPLICATE_ACTIVE_COMPARISON",
+          existing_comparison_id: "770b2a02-42dc-4e11-ad5f-605576751557",
+          existing_name: "Comparación Movistar Enero - Febrero 2026",
+          existing_status: "COMPLETADA",
+          provider: "MOVISTAR_FIJO",
+          month_previous: "2026-01-01",
+          month_current: "2026-02-01",
+        }
+      )
+    );
+
+    render(<ComparisonForm />);
+    await fillStep1AndAdvance("Movistar Ene - Feb 2026", "Movistar Fijo");
+
+    const yearTrigger = screen.getByRole("combobox", {
+      name: /Seleccionar año para Mes Actual a Auditar/i,
+    });
+    const monthTrigger = screen.getByRole("combobox", {
+      name: /Seleccionar mes para Mes Actual a Auditar/i,
+    });
+    await selectBaseUiOption(yearTrigger, "2026");
+    await selectBaseUiOption(monthTrigger, "Febrero");
+
+    await waitFor(() => {
+      expect(screen.getByText("2026-01-01")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Siguiente/i }));
+    await screen.findByText(/Paso 3: Verificar y Confirmar/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Crear Comparación/i }));
+
+    const conflictBox = await screen.findByTestId("duplicate-conflict-alert");
+    expect(conflictBox).toHaveTextContent(/Comparación Movistar Enero - Febrero 2026/i);
+    expect(conflictBox).toHaveTextContent(/COMPLETADA/i);
+    const link = screen.getByRole("link", { name: /Ver comparación existente/i });
+    expect(link).toHaveAttribute(
+      "href",
+      "/comparisons/770b2a02-42dc-4e11-ad5f-605576751557"
+    );
+    expect(pushMock).not.toHaveBeenCalled();
+  });
+
+  it("HTTP 500 displays sanitized backend message instead of opaque network error", async () => {
+    vi.mocked(ComparisonService.createComparison).mockRejectedValueOnce(
+      new ApiClientError(500, "Error interno del servidor.", "INTERNAL_SERVER_ERROR")
+    );
+
+    render(<ComparisonForm />);
+    await fillStep1AndAdvance("Ufinet Fallo Controlado", "Ufinet");
+
+    const yearTrigger = screen.getByRole("combobox", {
+      name: /Seleccionar año para Mes Actual a Auditar/i,
+    });
+    const monthTrigger = screen.getByRole("combobox", {
+      name: /Seleccionar mes para Mes Actual a Auditar/i,
+    });
+    await selectBaseUiOption(yearTrigger, "2026");
+    await selectBaseUiOption(monthTrigger, "Marzo");
+
+    await waitFor(() => {
+      expect(screen.getByText("2026-02-01")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Siguiente/i }));
+    await screen.findByText(/Paso 3: Verificar y Confirmar/i);
+
+    fireEvent.click(screen.getByRole("button", { name: /Crear Comparación/i }));
+
+    const errAlert = await screen.findByTestId("submit-error-alert");
+    expect(errAlert).toHaveTextContent("Error interno del servidor.");
+    expect(notify.error).toHaveBeenCalledWith("Error interno del servidor.");
   });
 });
